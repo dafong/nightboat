@@ -74,6 +74,23 @@ agents:
           use: gemini
 ```
 
+## 推送（双远端）
+
+仓库同时托管在内网 GitLab 和 GitHub，`git push` 一次推两边：
+
+```bash
+bash scripts/setup-remotes.sh   # 一条命令配好（GitLab fetch + 双 push）
+git push origin master          # 同时推到 GitLab 和 GitHub
+```
+
+| 远端 | 地址 |
+|---|---|
+| origin（fetch） | `https://sc.happyelements.net/xinlei.fan/nightboat.git` |
+| origin（push） | 上面这个 + `git@github.com:dafong/nightboat.git` |
+| github（fetch） | `git@github.com:dafong/nightboat.git` |
+
+GitHub 走 SSH（本机密钥已授权到 `dafong`），内网 GitLab 走 HTTPS。
+
 ## 设计文档
 
 见 [docs/platform-draft.md](docs/platform-draft.md)。
