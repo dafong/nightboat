@@ -21,7 +21,7 @@ const config: PlatformConfig = {
       executionId: 'ex',
       harness: { type: 'dsh' as const },
       answer: { style: 'concise' as const, evidence: false, maxChars: 1200, docThreshold: 3000 },
-      capabilities: { repo: { repo: 'cloth', mode: 'write', sparse: null }, deploy: { script: '/x.sh' }, memory: {} },
+      capabilities: { repo: { url: 'ssh://git@host/cloth.git', mode: 'write', sparse: null }, deploy: { script: '/x.sh', uploadDir: '/tmp' }, memory: {} },
       models: {
         default: 'flash',
         allow: ['flash', 'pro', 'claude'],
@@ -38,7 +38,7 @@ const config: PlatformConfig = {
       executionId: 'ex',
       harness: { type: 'dsh' as const },
       answer: { style: 'concise' as const, evidence: false, maxChars: 1200, docThreshold: 3000 },
-      capabilities: { repo: { repo: 'game', mode: 'read', sparse: 'v1' }, memory: {} },
+      capabilities: { repo: { url: 'ssh://git@host/game.git', mode: 'read', sparse: 'v1' }, memory: {} },
       models: { default: 'flash', allow: ['flash', 'claude'], prefer: [] },
       policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write', requireApproval: [] },
     },

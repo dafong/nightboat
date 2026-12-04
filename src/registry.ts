@@ -2,6 +2,7 @@
  * 注册表：Agent 查找、渠道绑定解析、能力路由、模型选择。
  * 这一层是纯逻辑，不碰 IO，方便单测。
  */
+import { repoShortName } from './config.js';
 import type {
   AgentDef,
   BindingDef,
@@ -101,7 +102,7 @@ export class Registry {
       if (query.capability === 'repo') {
         const repo = agent.capabilities.repo;
         if (!repo) return false;
-        if (query.repo && repo.repo !== query.repo) return false;
+        if (query.repo && repoShortName(repo.url) !== query.repo && repo.url !== query.repo) return false;
         if (query.requireWrite && repo.mode !== 'write') return false;
       }
       return true;
@@ -110,7 +111,7 @@ export class Registry {
     const score = (agent: AgentDef): number => {
       const repo = agent.capabilities.repo;
       let s = 0;
-      if (query.repo && repo?.repo === query.repo) s -= 10; // 精确命中仓库优先
+      if (query.repo && repo && repoShortName(repo.url) === query.repo) s -= 10; // 精确命中仓库优先
       if (query.requireWrite && repo?.mode === 'write') s -= 5;
       return s;
     };

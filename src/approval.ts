@@ -4,7 +4,7 @@
  * 流程：Agent 缺授权 → 建 ApprovalRequest → 渠道发卡片 → 人点批准/拒绝
  *      → 写入限时 grant（或标记拒绝）→ 任务继续 / 终止。
  */
-import type { AgentDef } from './config.js';
+import { repoShortName, type AgentDef } from './config.js';
 import type { Store, ApprovalRow } from './store.js';
 
 export interface ApprovalDeps {
@@ -19,7 +19,7 @@ export interface ApprovalNeed {
 
 /** 从 policy.requireApproval 里解析出需要审批的能力（"repo:write" 这种带后缀的取冒号前） */
 export function approvalNeeds(agent: AgentDef): ApprovalNeed[] {
-  const repoName = agent.capabilities.repo?.repo ?? '*';
+  const repoName = agent.capabilities.repo ? repoShortName(agent.capabilities.repo.url) : '*';
   return agent.policy.requireApproval.map((rule) => {
     const [capability, qualifier] = rule.split(':');
     return { capability: capability!, scope: qualifier === 'write' ? repoName : '*' };

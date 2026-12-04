@@ -42,21 +42,19 @@ export type ProviderDef = z.infer<typeof providerSchema>;
 // ---------- 能力 ----------
 
 const repoCap = z.object({
-  repo: z.string().min(1),
-  mode: z.enum(['read', 'write']).default('read'),
+  url: z.string().min(1),
+  mode: z.enum(['read', 'write']).default('write'),
   sparse: z.string().nullish(),
+  /** 凭据所在环境变量名；留空用机器上的 SSH key */
+  credential: z.string().nullish(),
 });
 const deployCap = z.object({
   script: z.string().min(1),
   /** 发布前在工作区执行的构建命令（可选） */
   build: z.string().optional(),
-  /** 远端发布：本机构建后上传，在目标机执行脚本 */
-  remote: z
-    .object({
-      host: z.string().min(1),
-      uploadDir: z.string().default('/tmp'),
-    })
-    .optional(),
+  /** 目标机 user@host；留空表示本机 */
+  target: z.string().nullish(),
+  uploadDir: z.string().default('/tmp'),
 });
 
 const capabilitiesSchema = z
@@ -199,6 +197,12 @@ export type WorkflowDef = z.infer<typeof workflowSchema>;
 export type WorkflowStep = z.infer<typeof stepSchema>;
 
 // ---------- 汇总 ----------
+
+/** 从仓库地址取一个短名，用于审批范围与路由匹配 */
+export function repoShortName(url: string): string {
+  const base = url.split('/').filter(Boolean).pop() ?? url;
+  return base.replace(/\.git$/, '');
+}
 
 export interface PlatformConfig {
   dir: string;

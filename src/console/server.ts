@@ -11,6 +11,7 @@ import { decideApproval } from '../approval.js';
 import { onApprovalDecided, startRun } from '../workflow.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
 import { syncDshProfile } from '../dsh-profile.js';
+import { CAPABILITY_SPECS } from '../capabilities.js';
 import type { Registry } from '../registry.js';
 import type { Runtime } from '../runtime.js';
 import type { Store } from '../store.js';
@@ -49,17 +50,6 @@ function authorized(req: IncomingMessage, url: URL, token: string): boolean {
   if (typeof header === 'string' && header === token) return true;
   return url.searchParams.get('token') === token;
 }
-
-export const CAPABILITIES: Record<string, { name: string; desc: string; params: string }> = {
-  repo: { name: '仓库', desc: '检出代码、读写文件、跑命令', params: 'repo / mode(read|write) / sparse' },
-  deploy: { name: '发布', desc: '构建、打包、执行部署脚本', params: 'script / build' },
-  memory: { name: '记忆', desc: '跨任务的笔记与检索', params: '—' },
-  messaging: { name: '协作', desc: '向其他 Agent 求助', params: '—' },
-  permission: { name: '审批', desc: '发起与审批权限申请', params: '—' },
-  workflow: { name: '流程', desc: '启动与推进固定流程', params: '—' },
-  knowledge: { name: '知识', desc: '检索外部知识库', params: '—' },
-  doc: { name: '文档', desc: '长答案转飞书文档并授权给群', params: '—' },
-};
 
 /** 调用接入点的 /models 拿模型清单 */
 async function discoverModels(provider: {
@@ -156,7 +146,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           providers: config.providers,
           bindings: config.bindings,
           workflows: config.workflows,
-          capabilities: Object.entries(CAPABILITIES).map(([id, meta]) => ({ id, ...meta, usedBy: usage(id) })),
+          capabilities: Object.entries(CAPABILITY_SPECS).map(([id, spec]) => ({ id, ...spec, usedBy: usage(id) })),
           tasks: await store.listTasks(30),
           approvals: await store.listApprovals(),
           notes: await store.findNotes({ limit: 50 }),

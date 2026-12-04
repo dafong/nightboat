@@ -154,16 +154,16 @@ export class Runtime {
     const repo = agent.capabilities.repo;
     if (!repo) return dir;
 
-    const source = this.deps.repoSources[repo.repo];
+    const source = repo.url;
     if (!source) {
-      this.deps.log('warn', '没有配置仓库源，使用空工作区', { agent: agent.id, repo: repo.repo });
+      this.deps.log('warn', '仓库能力缺少地址，使用空工作区', { agent: agent.id });
       return dir;
     }
 
     const cloneArgs = ['clone', '--depth', '1'];
     if (repo.mode === 'read' && repo.sparse) cloneArgs.push('--no-checkout');
     const clone = await git(dir, [...cloneArgs, source, 'repo']);
-    if (clone.code !== 0) throw new Error(`clone ${repo.repo} 失败: ${clone.out.slice(0, 300)}`);
+    if (clone.code !== 0) throw new Error(`clone ${repo.url} 失败: ${clone.out.slice(0, 300)}`);
 
     const workdir = join(dir, 'repo');
     if (repo.mode === 'read' && repo.sparse) {
