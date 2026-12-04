@@ -422,7 +422,10 @@ function viewAgents() {
           <td>${esc(identityName(a.identityId))}</td>
           <td>${esc(executionName(a.executionId))}</td>
           <td class="hide-sm">${agentChannelCount(a.id)} 个</td>
-          <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();removeAgent('${esc(a.id)}')">删除</button></td>
+          <td class="right" style="white-space:nowrap">
+            <button class="btn sm" onclick="event.stopPropagation();editAgent('${esc(a.id)}')">编辑</button>
+            <button class="btn sm danger" onclick="event.stopPropagation();removeAgent('${esc(a.id)}')">删除</button>
+          </td>
         </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有 Agent，点右上角新建</div></td></tr>`}
       </tbody>
     </table></div>`;

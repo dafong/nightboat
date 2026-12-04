@@ -119,7 +119,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
       // 静态页面不需要 token（页面内部再带 token 调 API）
       if (path === '/' || path === '/index.html') {
         const html = await readFile(join(PUBLIC_DIR, 'index.html'), 'utf8');
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         res.end(html);
         return;
       }
