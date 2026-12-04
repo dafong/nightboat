@@ -1,10 +1,9 @@
-# 模型注册表：Agent 通过 models.allow 引用这里的 id
-# tiers 用于按任务类型挑选（fast/cheap/strong/vision/long-context）
+# 模型挂在接入点下。执行模式按 provider + model 选择。
 
 models:
   - id: flash
     displayName: DeepSeek V4 Flash
-    route: gateway
+    provider: gateway
     model: deepseek/deepseek-v4-flash
     tiers: [fast, cheap]
     context: 262144
@@ -13,7 +12,7 @@ models:
 
   - id: pro
     displayName: DeepSeek V4 Pro
-    route: gateway
+    provider: gateway
     model: deepseek/deepseek-v4-pro
     tiers: [strong]
     context: 262144
@@ -22,7 +21,7 @@ models:
 
   - id: claude
     displayName: Claude Sonnet 5.5
-    route: gateway
+    provider: gateway
     model: anthropic/claude-sonnet-5-5
     tiers: [strong, vision]
     context: 200000
@@ -32,7 +31,7 @@ models:
 
   - id: gemini
     displayName: Gemini 4 Hydrogen
-    route: gateway
+    provider: gateway
     model: gemini/gemini-4-hydrogen
     tiers: [long-context, vision, cheap]
     context: 1000000

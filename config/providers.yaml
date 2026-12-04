@@ -1,0 +1,10 @@
+# 接入点：直连第三方 API，或 LiteLLM / one-api 这类网关。
+# 密钥放 .env，这里只写环境变量名。
+
+providers:
+  - id: gateway
+    name: 私有网关
+    api: openai-completions
+    baseURL: https://tokenapi.happyelements.net/v1
+    apiKeyEnv: DEEPSEEK_API_KEY
+    enabled: true

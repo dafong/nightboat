@@ -5,10 +5,11 @@ import type { PlatformConfig } from '../src/config.js';
 
 const config: PlatformConfig = {
   dir: '.',
+  providers: [{ id: 'gateway', name: 'gw', api: 'openai-completions', baseURL: 'https://x/v1', apiKeyEnv: 'K', enabled: true }],
   models: [
-    { id: 'flash', route: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: ['fast'], vision: false },
-    { id: 'pro', route: 'gateway', model: 'deepseek/deepseek-v4-pro', tiers: ['strong'], vision: false },
-    { id: 'claude', route: 'gateway', model: 'anthropic/claude-sonnet-5-5', tiers: ['strong', 'vision'], vision: true },
+    { id: 'flash', provider: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: ['fast'], vision: false },
+    { id: 'pro', provider: 'gateway', model: 'deepseek/deepseek-v4-pro', tiers: ['strong'], vision: false },
+    { id: 'claude', provider: 'gateway', model: 'anthropic/claude-sonnet-5-5', tiers: ['strong', 'vision'], vision: true },
   ],
   agents: [
     {

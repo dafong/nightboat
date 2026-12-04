@@ -247,6 +247,7 @@ const PAGES = [
   ['agents', 'Agents'],
   ['capabilities', '能力'],
   ['identities', '身份'],
+  ['models', '模型'],
   ['executions', '执行模式'],
   ['channels', '渠道'],
   ['tasks', '任务'],
@@ -258,6 +259,7 @@ const SUBS = {
   agents: '身份 + 执行模式 + 渠道',
   capabilities: '平台内置的能力单元',
   identities: '能力组合与提示词，可被多个 Agent 复用',
+  models: '接入点与可用模型，执行模式从这里选',
   executions: 'harness、模型、沙箱与审批规则',
   channels: '机器人 × 群，一个渠道只能归一个 Agent',
   tasks: '每一次执行与产出',
@@ -269,6 +271,7 @@ const ICONS = {
   agents: 'M10 3a3 3 0 110 6 3 3 0 010-6zM4 17c0-3 2.7-5 6-5s6 2 6 5',
   capabilities: 'M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5',
   identities: 'M10 3l6 3v4c0 3-2.5 5-6 7-3.5-2-6-4-6-7V6z',
+  models: 'M3 6h14M3 10h14M3 14h9',
   executions: 'M4 5h12M4 10h8M4 15h12M15 8l3 2-3 2',
   channels: 'M7 12H5a3 3 0 010-6h4M13 6h2a3 3 0 010 6h-4M7 9h6',
   tasks: 'M3 4h14M3 9h10M3 14h14M3 19h8',
@@ -342,7 +345,7 @@ async function refresh() {
 function render() {
   renderNav();
   if (!loaded) return;
-  ({ agents: viewAgents, capabilities: viewCapabilities, identities: viewIdentities, executions: viewExecutions,
+  ({ agents: viewAgents, capabilities: viewCapabilities, identities: viewIdentities, models: viewModels, executions: viewExecutions,
      channels: viewChannels, tasks: viewTasks, approvals: viewApprovals, memory: viewMemory, flows: viewFlows }[page] || viewAgents)();
 }
 
@@ -620,6 +623,148 @@ async function removeIdentity(id) {
   catch (e) { toast('不能删除：' + e.message); }
 }
 
+/* ================= 模型 ================= */
+const providerName = (id) => (state.providers.find((p) => p.id === id) || {}).name || id;
+
+function viewModels() {
+  setSub(`${state.providers.length} 个接入点 · ${state.models.length} 个模型`);
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:10px">
+      <h2 class="sec" style="margin:0">接入点</h2><div class="grow"></div>
+      <button class="btn" onclick="openProvider()">新增接入点</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>接入点</th><th>类型</th><th class="hide-sm">baseURL</th><th class="hide-sm">密钥变量</th><th class="right">操作</th></tr></thead><tbody>
+      ${state.providers.map((p) => `<tr>
+        <td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub mono">${esc(p.id)}</div></td>
+        <td class="mono">${esc(p.api)}</td>
+        <td class="mono muted hide-sm">${esc(p.baseURL)}</td>
+        <td class="mono hide-sm">${esc(p.apiKeyEnv)}</td>
+        <td class="right">
+          <button class="btn sm" onclick="discover('${esc(p.id)}')">拉取模型</button>
+          <button class="btn sm" onclick="openProvider('${esc(p.id)}')">编辑</button>
+          <button class="btn sm danger" onclick="removeProvider('${esc(p.id)}')">删除</button>
+        </td></tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有接入点</div></td></tr>`}
+    </tbody></table></div>
+
+    <div class="row" style="margin:26px 0 10px">
+      <h2 class="sec" style="margin:0">模型</h2><div class="grow"></div>
+      <button class="btn" onclick="openModel()">新增模型</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>
+      ${state.models.map((m) => `<tr>
+        <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
+        <td>${esc(providerName(m.provider))}</td>
+        <td class="mono muted hide-sm">${esc(m.model)}</td>
+        <td class="mono hide-sm">${m.context ? Math.round(m.context / 1024) + 'k' : '—'}</td>
+        <td class="right"><button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button></td>
+      </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有模型</div></td></tr>`}
+    </tbody></table></div>`;
+}
+
+function openProvider(id) {
+  const p = id ? state.providers.find((x) => x.id === id) : null;
+  $('drawer-title').textContent = p ? p.name : '新增接入点';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:200px"><span>id</span><input id="p-id" class="mono" value="${esc(p ? p.id : '')}" ${p ? 'disabled' : ''} placeholder="litellm" /></label>
+      <label class="field grow"><span>名称</span><input id="p-name" value="${esc(p ? p.name : '')}" placeholder="LiteLLM 网关" /></label>
+    </div>
+    <label class="field"><span>类型</span><select id="p-api">
+      <option value="openai-completions" ${p && p.api === 'openai-completions' ? 'selected' : ''}>openai-completions（兼容 /v1/chat/completions）</option>
+      <option value="anthropic-messages" ${p && p.api === 'anthropic-messages' ? 'selected' : ''}>anthropic-messages</option>
+    </select></label>
+    <label class="field"><span>baseURL</span><input id="p-url" class="mono" value="${esc(p ? p.baseURL : '')}" placeholder="https://gateway.example.com/v1" /></label>
+    <label class="field"><span>密钥环境变量名</span><input id="p-key" class="mono" value="${esc(p ? p.apiKeyEnv : '')}" placeholder="LITELLM_API_KEY" /></label>
+    <div class="muted">密钥不要写在这里。把它放进服务端 .env，例如 LITELLM_API_KEY=sk-xxx。</div>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveProvider('${esc(p ? p.id : '')}')">保存</button>`;
+  openDrawer();
+}
+async function saveProvider(origId) {
+  const id = origId || $('p-id').value.trim();
+  const provider = {
+    id,
+    name: $('p-name').value.trim(),
+    api: $('p-api').value,
+    baseURL: $('p-url').value.trim(),
+    apiKeyEnv: $('p-key').value.trim(),
+    enabled: true,
+  };
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) return toast('id 不合法');
+  if (!provider.name || !provider.baseURL || !provider.apiKeyEnv) return toast('名称、baseURL、密钥变量都要填');
+  try { await api('/api/providers', { method: 'POST', body: JSON.stringify({ provider }) }); toast('已保存'); closeDrawer(); await refresh(); }
+  catch (e) { toast('保存失败：' + e.message); }
+}
+async function removeProvider(id) {
+  if (!confirm(`删除接入点 ${id}？`)) return;
+  try { await api('/api/providers/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
+  catch (e) { toast('不能删除：' + e.message); }
+}
+
+async function discover(id) {
+  toast('拉取中…');
+  try {
+    const r = await api(`/api/providers/${encodeURIComponent(id)}/discover`, { method: 'POST' });
+    openDiscover(id, r.models || []);
+  } catch (e) { toast('拉取失败：' + e.message); }
+}
+function openDiscover(providerId, ids) {
+  const known = new Set(state.models.filter((m) => m.provider === providerId).map((m) => m.model));
+  $('drawer-title').textContent = `接入点 ${providerId} 支持的模型（${ids.length}）`;
+  $('drawer-body').innerHTML = ids.length ? `<div class="table-wrap"><table>
+    <thead><tr><th>模型</th><th class="right">操作</th></tr></thead><tbody>
+    ${ids.map((mid) => `<tr><td class="mono">${esc(mid)}</td>
+      <td class="right">${known.has(mid) ? '<span class="muted">已添加</span>' : `<button class="btn sm" onclick="addDiscovered('${esc(providerId)}','${esc(mid)}')">添加</button>`}</td></tr>`).join('')}
+    </tbody></table></div>` : `<div class="empty">这个接入点没有返回模型列表</div>`;
+  $('drawer-foot').innerHTML = '';
+  openDrawer();
+}
+async function addDiscovered(providerId, modelLiteral) {
+  const id = modelLiteral.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'model';
+  try {
+    await api('/api/models', { method: 'POST', body: JSON.stringify({ model: { id, provider: providerId, model: modelLiteral, displayName: modelLiteral.split('/').pop(), tiers: [] } }) });
+    toast('已添加 ' + id); await refresh();
+    openDiscover(providerId, (await api(`/api/providers/${encodeURIComponent(providerId)}/discover`, { method: 'POST' })).models || []);
+  } catch (e) { toast('添加失败：' + e.message); }
+}
+function openModel() {
+  $('drawer-title').textContent = '新增模型';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:180px"><span>id</span><input id="m-id" class="mono" placeholder="flash" /></label>
+      <label class="field grow"><span>显示名</span><input id="m-name" placeholder="DeepSeek V4 Flash" /></label>
+    </div>
+    <label class="field"><span>接入点</span><select id="m-provider">${state.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`).join('')}</select></label>
+    <label class="field"><span>API 模型名</span><input id="m-model" class="mono" placeholder="deepseek/deepseek-v4-flash" /></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>上下文（token）</span><input id="m-ctx" type="number" placeholder="262144" /></label>
+      <label class="field" style="width:120px"><span>视觉</span><select id="m-vision"><option value="false">否</option><option value="true">是</option></select></label>
+    </div>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveModel()">保存</button>`;
+  openDrawer();
+}
+async function saveModel() {
+  const model = {
+    id: $('m-id').value.trim(),
+    displayName: $('m-name').value.trim() || $('m-id').value.trim(),
+    provider: $('m-provider').value,
+    model: $('m-model').value.trim(),
+    tiers: [],
+    vision: $('m-vision').value === 'true',
+  };
+  const ctx = Number($('m-ctx').value);
+  if (ctx) model.context = ctx;
+  if (!model.id || !model.model) return toast('id 和模型名必填');
+  try { await api('/api/models', { method: 'POST', body: JSON.stringify({ model }) }); toast('已保存'); closeDrawer(); await refresh(); }
+  catch (e) { toast('保存失败：' + e.message); }
+}
+async function removeModel(id) {
+  if (!confirm(`删除模型 ${id}？`)) return;
+  try { await api('/api/models/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
+  catch (e) { toast('不能删除：' + e.message); }
+}
+
 /* ================= 执行模式 ================= */
 function viewExecutions() {
   setSub(`${state.executions.length} 个执行模式`);
@@ -651,7 +796,11 @@ function openExecution(id) {
     </div>
     <label class="field"><span>home</span><input id="e-home" class="mono" value="${esc(def.harness.home || '')}" placeholder="/opt/echo-agent/dsh-home" /></label>
     <div class="row" style="gap:10px">
-      <label class="field" style="width:160px"><span>默认模型</span><select id="e-model">${state.models.map((m) => `<option ${m.id === def.models.default ? 'selected' : ''}>${esc(m.id)}</option>`).join('')}</select></label>
+      <label class="field" style="width:220px"><span>默认模型</span><select id="e-model">${state.providers.map((p) => {
+        const list = state.models.filter((m) => m.provider === p.id);
+        if (!list.length) return '';
+        return `<optgroup label="${esc(p.name)}">${list.map((m) => `<option value="${esc(m.id)}" ${m.id === def.models.default ? 'selected' : ''}>${esc(m.displayName || m.id)} · ${esc(m.provider)}</option>`).join('')}</optgroup>`;
+      }).join('')}</select></label>
       <label class="field grow"><span>可用模型（逗号分隔）</span><input id="e-allow" value="${esc(def.models.allow.join(', '))}" /></label>
     </div>
     <div class="row" style="gap:10px">

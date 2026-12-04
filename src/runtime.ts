@@ -260,7 +260,11 @@ export class Runtime {
         addDirs: notesDir ? [notesDir] : [],
         sessionId,
         timeoutMs: agent.policy.taskTimeoutMin * 60_000,
-        extraEnv: { NIGHTBOAT_DEPTH: String(depth), NIGHTBOAT_CMD: `node ${cliPath}` },
+        extraEnv: {
+          NIGHTBOAT_DEPTH: String(depth),
+          NIGHTBOAT_CMD: `node ${cliPath}`,
+          DSH_PROVIDER: model.provider,
+        },
         onSession: (id) => {
           void this.deps.store.updateTask(task.id, { session_id: id });
         },

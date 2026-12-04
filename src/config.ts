@@ -12,7 +12,8 @@ import { z } from 'zod';
 const modelSchema = z.object({
   id: z.string().min(1),
   displayName: z.string().optional(),
-  route: z.string().default('gateway'),
+  /** 引用 providers.yaml 里的接入点 */
+  provider: z.string().min(1).default('gateway'),
   model: z.string().min(1),
   tiers: z.array(z.string()).default([]),
   context: z.number().int().positive().optional(),
@@ -21,6 +22,20 @@ const modelSchema = z.object({
   costOut: z.number().nonnegative().optional(),
 });
 export type ModelDef = z.infer<typeof modelSchema>;
+
+// ---------- 接入点：直连第三方 API 或 LiteLLM 一类网关 ----------
+
+const providerSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  /** openai-completions 兼容 /v1/chat/completions 的网关；anthropic 走 Messages */
+  api: z.enum(['openai-completions', 'anthropic-messages']).default('openai-completions'),
+  baseURL: z.string().min(1),
+  /** 存放密钥的环境变量名，密钥本身不落 YAML */
+  apiKeyEnv: z.string().min(1),
+  enabled: z.boolean().default(true),
+});
+export type ProviderDef = z.infer<typeof providerSchema>;
 
 // ---------- 能力 ----------
 
@@ -169,6 +184,7 @@ export interface PlatformConfig {
   identities: IdentityDef[];
   executions: ExecutionDef[];
   models: ModelDef[];
+  providers: ProviderDef[];
   bindings: BindingDef[];
   workflows: WorkflowDef[];
 }
@@ -200,6 +216,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   const identitiesRaw = readOptional('identities.yaml', { identities: [] }) as { identities?: unknown };
   const executionsRaw = readOptional('executions.yaml', { executions: [] }) as { executions?: unknown };
   const workflowsRaw = readOptional('workflows.yaml', { workflows: [] }) as { workflows?: unknown };
+  const providersRaw = readOptional('providers.yaml', { providers: [] }) as { providers?: unknown };
 
   const models = z.array(modelSchema).safeParse(modelsRaw.models);
   if (!models.success) fail('models.yaml', models.error);
@@ -213,7 +230,15 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   if (!bindings.success) fail('bindings.yaml', bindings.error);
   const workflows = z.array(workflowSchema).safeParse(workflowsRaw.workflows ?? []);
   if (!workflows.success) fail('workflows.yaml', workflows.error);
+  const providers = z.array(providerSchema).safeParse(providersRaw.providers ?? []);
+  if (!providers.success) fail('providers.yaml', providers.error);
 
+  const providerIds = new Set(providers.data.map((p) => p.id));
+  for (const model of models.data) {
+    if (!providerIds.has(model.provider)) {
+      throw new Error(`models.yaml: ${model.id} 引用了未注册的接入点 ${model.provider}`);
+    }
+  }
   const modelIds = new Set(models.data.map((m) => m.id));
   const identityById = new Map(identities.data.map((i) => [i.id, i]));
   const executionById = new Map(executions.data.map((e) => [e.id, e]));
@@ -288,6 +313,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     identities: identities.data,
     executions: executions.data,
     models: models.data,
+    providers: providers.data,
     bindings: bindings.data,
     workflows: workflows.data,
   };
@@ -301,6 +327,7 @@ export function saveConfig(config: PlatformConfig): void {
   // agents.yaml 只存引用，身份与执行模式分开存
   const refs = config.agentConfigs;
 
+  write('providers.yaml', { providers: config.providers });
   write('models.yaml', { models: config.models });
   write('identities.yaml', { identities: config.identities });
   write('executions.yaml', { executions: config.executions });

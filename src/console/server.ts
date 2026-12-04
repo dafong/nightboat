@@ -10,6 +10,7 @@ import { loadConfig, saveConfig } from '../config.js';
 import { decideApproval } from '../approval.js';
 import { onApprovalDecided, startRun } from '../workflow.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
+import { syncDshProfile } from '../dsh-profile.js';
 import type { Registry } from '../registry.js';
 import type { Runtime } from '../runtime.js';
 import type { Store } from '../store.js';
@@ -66,6 +67,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
   const persist = () => {
     saveConfig(registry.config);
     registry.reload(loadConfig(registry.config.dir));
+    syncDshProfile(registry.config, process.env.DSH_HOME_DIR);
   };
 
   const server = createServer(async (req, res) => {
@@ -102,6 +104,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           identities: config.identities,
           executions: config.executions,
           models: config.models,
+          providers: config.providers,
           bindings: config.bindings,
           workflows: config.workflows,
           capabilities: Object.entries(CAPABILITIES).map(([id, meta]) => ({ id, ...meta, usedBy: usage(id) })),
@@ -215,6 +218,103 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           return;
         }
         config.executions = config.executions.filter((e) => e.id !== parts[2]);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // ---- 接入点 ----
+      if (req.method === 'POST' && path === '/api/providers') {
+        const body = await readBody(req);
+        const def = body.provider as { id?: string; apiKeyEnv?: string } | undefined;
+        if (!def?.id || !def.apiKeyEnv) {
+          json(res, 400, { error: 'provider 需要 id 和 apiKeyEnv' });
+          return;
+        }
+        const list = registry.config.providers;
+        const index = list.findIndex((p) => p.id === def.id);
+        if (index >= 0) list[index] = def as never;
+        else list.push(def as never);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'providers' && parts[2]) {
+        const config = registry.config;
+        const used = config.models.filter((m) => m.provider === parts[2]);
+        if (used.length > 0) {
+          json(res, 409, { error: `还有 ${used.length} 个模型挂在这个接入点上` });
+          return;
+        }
+        config.providers = config.providers.filter((p) => p.id !== parts[2]);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // 拉取接入点支持的模型列表
+      if (req.method === 'POST' && parts[1] === 'providers' && parts[2] && parts[3] === 'discover') {
+        const provider = registry.config.providers.find((p) => p.id === parts[2]);
+        if (!provider) {
+          json(res, 404, { error: '接入点不存在' });
+          return;
+        }
+        const key = process.env[provider.apiKeyEnv];
+        if (!key) {
+          json(res, 400, { error: `环境变量 ${provider.apiKeyEnv} 未设置` });
+          return;
+        }
+        const url = `${provider.baseURL.replace(/\/$/, '')}/models`;
+        const headers: Record<string, string> = provider.api === 'anthropic-messages'
+          ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+          : { authorization: `Bearer ${key}` };
+        try {
+          const resp = await fetch(url, { headers });
+          const body = (await resp.json()) as { data?: Array<{ id?: string }>; error?: { message?: string } };
+          if (!resp.ok) {
+            json(res, 502, { error: body.error?.message ?? `HTTP ${resp.status}` });
+            return;
+          }
+          const ids = (body.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+          json(res, 200, { ok: true, models: ids });
+        } catch (err) {
+          json(res, 502, { error: `拉取失败：${err instanceof Error ? err.message : String(err)}` });
+        }
+        return;
+      }
+
+      // ---- 模型 ----
+      if (req.method === 'POST' && path === '/api/models') {
+        const body = await readBody(req);
+        const def = body.model as { id?: string; provider?: string; model?: string } | undefined;
+        if (!def?.id || !def.provider || !def.model) {
+          json(res, 400, { error: 'model 需要 id、provider、model' });
+          return;
+        }
+        if (!registry.config.providers.some((p) => p.id === def.provider)) {
+          json(res, 400, { error: `接入点 ${def.provider} 不存在` });
+          return;
+        }
+        const list = registry.config.models;
+        const index = list.findIndex((m) => m.id === def.id);
+        if (index >= 0) list[index] = def as never;
+        else list.push(def as never);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'models' && parts[2]) {
+        const config = registry.config;
+        const used = config.executions.filter(
+          (e) => e.models.default === parts[2] || e.models.allow.includes(parts[2] as string),
+        );
+        if (used.length > 0) {
+          json(res, 409, { error: `被 ${used.map((e) => e.id).join('、')} 引用，不能删除` });
+          return;
+        }
+        config.models = config.models.filter((m) => m.id !== parts[2]);
         persist();
         json(res, 200, { ok: true });
         return;

@@ -12,6 +12,7 @@ import { Runtime } from './runtime.js';
 import { startFeishuGateway } from './feishu/gateway.js';
 import { onApprovalDecided } from './workflow.js';
 import { startConsole } from './console/server.js';
+import { syncDshProfile } from './dsh-profile.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -123,6 +124,9 @@ async function main(): Promise<void> {
       log('warn', '审批超时自动拒绝', { approvalId: approval.id });
     }
   }, 60_000);
+
+  const patched = syncDshProfile(config, process.env.DSH_HOME_DIR);
+  if (patched) log('info', '已同步 DSH 模型配置', { path: patched, providers: config.providers.length });
 
   const consolePort = Number(process.env.CONSOLE_PORT ?? 0);
   const consoleToken = process.env.CONSOLE_TOKEN ?? '';
