@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { saveConfig } from '../config.js';
+import { loadConfig, saveConfig } from '../config.js';
 import { decideApproval } from '../approval.js';
 import { onApprovalDecided, startRun } from '../workflow.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
@@ -49,14 +49,23 @@ function authorized(req: IncomingMessage, url: URL, token: string): boolean {
   return url.searchParams.get('token') === token;
 }
 
+export const CAPABILITIES: Record<string, { name: string; desc: string; params: string }> = {
+  repo: { name: '仓库', desc: '检出代码、读写文件、跑命令', params: 'repo / mode(read|write) / sparse' },
+  deploy: { name: '发布', desc: '构建、打包、执行部署脚本', params: 'script / build' },
+  memory: { name: '记忆', desc: '跨任务的笔记与检索', params: '—' },
+  messaging: { name: '协作', desc: '向其他 Agent 求助', params: '—' },
+  permission: { name: '审批', desc: '发起与审批权限申请', params: '—' },
+  workflow: { name: '流程', desc: '启动与推进固定流程', params: '—' },
+  knowledge: { name: '知识', desc: '检索外部知识库', params: '—' },
+};
+
 export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') {
   const { store, registry, runtime, token, log } = deps;
 
-  /** 改配置 → 落盘 → 热重载 */
+  /** 改配置 → 落盘 → 从盘重载（保证内存/文件一致） */
   const persist = () => {
-    const config = registry.config;
-    saveConfig(config);
-    registry.reload(config);
+    saveConfig(registry.config);
+    registry.reload(loadConfig(registry.config.dir));
   };
 
   const server = createServer(async (req, res) => {
@@ -86,15 +95,160 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
       // ---- 只读总览 ----
       if (req.method === 'GET' && path === '/api/state') {
         const config = registry.config;
+        const usage = (cap: string) => config.identities.filter((i) => i.capabilities[cap as never]).length;
         json(res, 200, {
           agents: config.agents,
+          agentConfigs: config.agentConfigs,
+          identities: config.identities,
+          executions: config.executions,
           models: config.models,
           bindings: config.bindings,
           workflows: config.workflows,
+          capabilities: Object.entries(CAPABILITIES).map(([id, meta]) => ({ id, ...meta, usedBy: usage(id) })),
           tasks: await store.listTasks(30),
           approvals: await store.listApprovals(),
           notes: await store.findNotes({ limit: 50 }),
         });
+        return;
+      }
+
+      // ---- 新建 Agent ----
+      if (req.method === 'POST' && path === '/api/agents') {
+        const body = await readBody(req);
+        const id = String(body.id ?? '').trim();
+        const name = String(body.name ?? '').trim();
+        const identity = String(body.identity ?? '').trim();
+        const execution = String(body.execution ?? '').trim();
+        if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) {
+          json(res, 400, { error: 'id 只能用小写字母、数字和连字符（2–41 位）' });
+          return;
+        }
+        const config = registry.config;
+        if (config.agents.some((a) => a.id === id)) {
+          json(res, 409, { error: `Agent ${id} 已存在` });
+          return;
+        }
+        if (!config.identities.some((i) => i.id === identity)) {
+          json(res, 400, { error: `身份 ${identity} 不存在` });
+          return;
+        }
+        if (!config.executions.some((e) => e.id === execution)) {
+          json(res, 400, { error: `执行模式 ${execution} 不存在` });
+          return;
+        }
+        config.agentConfigs.push({ id, name, description: String(body.description ?? ''), identity, execution });
+        persist();
+        json(res, 200, { ok: true, id });
+        return;
+      }
+
+      // ---- 删除 Agent（级联）----
+      if (req.method === 'DELETE' && parts[1] === 'agents' && parts[2]) {
+        const id = parts[2];
+        const config = registry.config;
+        const index = config.agentConfigs.findIndex((a) => a.id === id);
+        if (index < 0) {
+          json(res, 404, { error: 'agent not found' });
+          return;
+        }
+        config.agentConfigs.splice(index, 1);
+        config.bindings = config.bindings.filter((b) => b.agentId !== id);
+        persist();
+        await store.purgeAgent(id);
+        log('warn', 'Agent 已删除并清理数据', { agent: id });
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // ---- 身份 ----
+      if (req.method === 'POST' && path === '/api/identities') {
+        const body = await readBody(req);
+        const def = body.identity as { id?: string } | undefined;
+        if (!def?.id) {
+          json(res, 400, { error: 'identity.id 必填' });
+          return;
+        }
+        const list = registry.config.identities;
+        const index = list.findIndex((i) => i.id === def.id);
+        if (index >= 0) list[index] = def as never;
+        else list.push(def as never);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'identities' && parts[2]) {
+        const config = registry.config;
+        const used = config.agents.filter((a) => a.identityId === parts[2]);
+        if (used.length > 0) {
+          json(res, 409, { error: `被 ${used.map((a) => a.id).join('、')} 引用，不能删除` });
+          return;
+        }
+        config.identities = config.identities.filter((i) => i.id !== parts[2]);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // ---- 执行模式 ----
+      if (req.method === 'POST' && path === '/api/executions') {
+        const body = await readBody(req);
+        const def = body.execution as { id?: string } | undefined;
+        if (!def?.id) {
+          json(res, 400, { error: 'execution.id 必填' });
+          return;
+        }
+        const list = registry.config.executions;
+        const index = list.findIndex((e) => e.id === def.id);
+        if (index >= 0) list[index] = def as never;
+        else list.push(def as never);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'executions' && parts[2]) {
+        const config = registry.config;
+        const used = config.agents.filter((a) => a.executionId === parts[2]);
+        if (used.length > 0) {
+          json(res, 409, { error: `被 ${used.map((a) => a.id).join('、')} 引用，不能删除` });
+          return;
+        }
+        config.executions = config.executions.filter((e) => e.id !== parts[2]);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      // ---- 渠道：新增 / 改归属 / 删除 ----
+      if (req.method === 'POST' && path === '/api/bindings') {
+        const body = await readBody(req);
+        const channelKey = (body.channelKey ?? {}) as { appId?: string; chatId?: string; path?: string };
+        const agentId = String(body.agentId ?? '');
+        const id = String(body.id ?? '').trim();
+        if (!id || !channelKey.appId || !channelKey.chatId) {
+          json(res, 400, { error: '需要 id、appId、chatId 和 agentId' });
+          return;
+        }
+        const config = registry.config;
+        const taken = config.bindings.find(
+          (b) => b.channelKey.appId === channelKey.appId && b.channelKey.chatId === channelKey.chatId,
+        );
+        if (taken) {
+          json(res, 409, { error: `该渠道已被 ${taken.agentId} 占用` });
+          return;
+        }
+        config.bindings.push({ id, channel: 'feishu', channelKey, agentId, priority: Number(body.priority ?? 100) });
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'bindings' && parts[2]) {
+        const config = registry.config;
+        config.bindings = config.bindings.filter((b) => b.id !== parts[2]);
+        persist();
+        json(res, 200, { ok: true });
         return;
       }
 
@@ -130,8 +284,6 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           return;
         }
         if (typeof body.agentId === 'string') binding.agentId = body.agentId;
-        if (typeof body.mode === 'string') binding.mode = body.mode as never;
-        if (Array.isArray(body.routes)) binding.routes = body.routes as never;
         if (typeof body.priority === 'number') binding.priority = body.priority;
         persist();
         log('info', '配置更新', { entity: 'binding', id: binding.id });

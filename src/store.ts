@@ -206,6 +206,9 @@ export interface Store {
   findNotes(input: { query?: string; tags?: string[]; owner?: string; limit?: number }): Promise<Array<{ id: number; owner: string; path: string; content: string; tags: string }>>;
   listTasks(limit: number): Promise<TaskRow[]>;
   deleteNote(id: number): Promise<void>;
+  /** 删除 Agent 名下全部数据（任务、记忆、审批、消息） */
+  purgeAgent(agentId: string): Promise<void>;
+  countAgentData(agentId: string): Promise<{ tasks: number; notes: number; approvals: number }>;
   close(): Promise<void>;
 }
 
@@ -409,6 +412,21 @@ export function openStore(file: string): Store {
     async listTasks(limit) {
       const res = await db.execute({ sql: 'select * from tasks order by id desc limit ?', args: [limit] });
       return res.rows as unknown as TaskRow[];
+    },
+    async purgeAgent(agentId) {
+      await db.execute({ sql: 'delete from tasks where agent_id = ?', args: [agentId] });
+      await db.execute({ sql: 'delete from memory_notes where owner_agent = ?', args: [agentId] });
+      await db.execute({ sql: 'delete from approvals where agent_id = ?', args: [agentId] });
+      await db.execute({ sql: 'delete from grants where agent_id = ?', args: [agentId] });
+      await db.execute({ sql: 'delete from messages where from_agent = ? or to_agent = ?', args: [agentId, agentId] });
+    },
+    async countAgentData(agentId) {
+      const one = async (sql: string) => Number((await db.execute({ sql, args: [agentId] })).rows[0]?.n ?? 0);
+      return {
+        tasks: await one('select count(*) as n from tasks where agent_id = ?'),
+        notes: await one('select count(*) as n from memory_notes where owner_agent = ?'),
+        approvals: await one('select count(*) as n from approvals where agent_id = ?'),
+      };
     },
     async deleteNote(id) {
       await db.execute({ sql: 'delete from memory_notes where id = ?', args: [id] });

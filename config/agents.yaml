@@ -1,56 +1,14 @@
-# Agent 定义：身份 + 能力组合 + 模型列表 + 策略
-# 能力（capabilities）是插件：出现即启用，值是配置。
+# Agent = 身份 + 执行模式。渠道绑定见 bindings.yaml。
 
 agents:
   - id: dev-assistant
     name: 开发助理
-    persona: |
-      你是开发助理，负责把需求变成可上线的代码。
-      先理解现状再动手；改完必须自测；需要人拍板时先问。
-      回答与总结用中文，写给不懂代码的人看。
-    capabilities:
-      repo:
-        repo: cloth-manager
-        mode: write
-      deploy:
-        script: /opt/cloth-manager/bin/deploy.sh
-        build: pnpm install --frozen-lockfile --prod=false && pnpm build
-      memory: {}
-      messaging: {}
-    models:
-      default: flash
-      allow: [flash, pro, claude]
-      prefer:
-        - when: { kind: verify }
-          use: pro
-        - when: { kind: vision }
-          use: claude
-    policy:
-      concurrency: 1
-      taskTimeoutMin: 20
-      permissionMode: workspace-write
-      # 写仓库前需要人工批准，批准后获得 8 小时限时授权
-      requireApproval: ['repo:write', 'deploy']
+    description: 持有 cloth-manager，负责需求开发与发布
+    identity: dev
+    execution: standard-dev
 
   - id: product-analyst
     name: 产品分析师
-    persona: |
-      你是产品分析师，只读代码与数据，产出结论。
-      只回答被问的那件事，先给结论；不要罗列证据和检索过程。
-    capabilities:
-      repo:
-        repo: merge-reverse
-        mode: read
-        sparse: ReversedGames/games/hollywood-merge/versions/v0.0.787
-      memory: {}
-      messaging: {}
-    models:
-      default: flash
-      allow: [flash, pro, gemini]
-      prefer:
-        - when: { kind: long-context }
-          use: gemini
-    policy:
-      concurrency: 1
-      taskTimeoutMin: 15
-      permissionMode: workspace-write
+    description: 只读分析 merge-reverse，产出结论
+    identity: analyst
+    execution: read-analysis

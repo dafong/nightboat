@@ -1,40 +1,19 @@
-# 渠道绑定：同一个 Agent 可以挂多个渠道身份；同一个渠道身份按 priority 取最高的一条
-#
-# mode:
-#   dedicated 一个机器人只服务一个 Agent
-#   shared    同群多 Agent 共用一个机器人，靠前缀区分
-#   router    先由分诊 Agent 接住，再转给合适的 Agent
+# 渠道绑定：一个「机器人 × 群」只能归一个 Agent。
+# 同群多 Agent 需要不同的飞书应用（不同机器人）。
 
 bindings:
-  # Friday · 分析群（shared：默认分析师，前缀「开发」走开发助理）
   - id: friday-analysis
     channel: feishu
     channelKey:
       appId: cli_a926a266b9b8dbd6
       chatId: oc_0a2bc4ca69015fe98822959abd9ae2eb
     agentId: product-analyst
-    mode: shared
-    routes:
-      - { prefix: '开发', agent: dev-assistant }
-      - { prefix: 'dev', agent: dev-assistant }
     priority: 100
 
-  # Friday · 开发群
   - id: friday-dev
     channel: feishu
     channelKey:
       appId: cli_a926a266b9b8dbd6
       chatId: oc_6b0615549d501cfd6b14decacbaa10bf
     agentId: dev-assistant
-    mode: dedicated
     priority: 100
-
-  # 示例：同一个机器人在另一个群指向开发助理
-  # - id: friday-dev
-  #   channel: feishu
-  #   channelKey:
-  #     appId: cli_a926a266b9b8dbd6
-  #     chatId: oc_xxxxxxxx
-  #   agentId: dev-assistant
-  #   mode: dedicated
-  #   priority: 100

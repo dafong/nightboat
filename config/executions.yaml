@@ -1,0 +1,39 @@
+# 执行模式：harness + 模型 + 沙箱 + 超时 + 审批规则。
+# Agent 必须有一个执行模式，否则无法运行。
+
+executions:
+  - id: standard-dev
+    name: 标准开发
+    harness:
+      type: dsh
+      bin: /opt/echo-agent/dsh/node_modules/.bin/dsh
+      home: /opt/echo-agent/dsh-home
+    models:
+      default: flash
+      allow: [flash, pro, claude]
+      prefer:
+        - when: { kind: verify }
+          use: pro
+        - when: { kind: vision }
+          use: claude
+    concurrency: 1
+    taskTimeoutMin: 20
+    permissionMode: workspace-write
+    requireApproval: ['repo:write', 'deploy']
+
+  - id: read-analysis
+    name: 只读分析
+    harness:
+      type: dsh
+      bin: /opt/echo-agent/dsh/node_modules/.bin/dsh
+      home: /opt/echo-agent/dsh-home
+    models:
+      default: flash
+      allow: [flash, pro, gemini]
+      prefer:
+        - when: { kind: long-context }
+          use: gemini
+    concurrency: 1
+    taskTimeoutMin: 15
+    permissionMode: workspace-write
+    requireApproval: []

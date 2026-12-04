@@ -114,7 +114,12 @@ export class Runtime {
     const agent = this.deps.registry.agent(input.agentId);
     if (!agent) throw new Error(`未注册的 Agent: ${input.agentId}`);
     const model = this.deps.registry.pickModel(agent, 'edit');
-    return runAgentTask(this.deps.executor, {
+    const executor = {
+      ...this.deps.executor,
+      bin: agent.harness.bin ?? this.deps.executor.bin,
+      home: agent.harness.home ?? this.deps.executor.home,
+    };
+    return runAgentTask(executor, {
       cwd: input.cwd,
       prompt: input.prompt,
       model: model.model,
@@ -240,8 +245,14 @@ export class Runtime {
     const cliPath = process.env.NIGHTBOAT_CMD ?? fileURLToPath(new URL('./cli.js', import.meta.url));
     const prompt = buildPrompt(agent, request.prompt, notesDir, cliPath);
     const depth = request.depth ?? Number(process.env.NIGHTBOAT_DEPTH ?? 0);
+    // 执行模式里声明了 harness 就用它，否则用环境变量默认
+    const executor = {
+      ...this.deps.executor,
+      bin: agent.harness.bin ?? this.deps.executor.bin,
+      home: agent.harness.home ?? this.deps.executor.home,
+    };
     const runOnce = (sessionId: string | null, modelLiteral: string): Promise<RunResult> =>
-      runAgentTask(this.deps.executor, {
+      runAgentTask(executor, {
         cwd,
         prompt,
         model: modelLiteral,

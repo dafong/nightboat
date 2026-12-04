@@ -57,8 +57,35 @@ export type TaskKind = z.infer<typeof taskKindSchema>;
 const agentSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  description: z.string().default(''),
+  /** 引用 identities.yaml */
+  identity: z.string().min(1),
+  /** 引用 executions.yaml */
+  execution: z.string().min(1),
+});
+export type AgentConfig = z.infer<typeof agentSchema>;
+
+// ---------- 身份：能力组合 + 提示词 ----------
+
+const identitySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
   persona: z.string().default(''),
   capabilities: capabilitiesSchema,
+});
+export type IdentityDef = z.infer<typeof identitySchema>;
+
+// ---------- 执行模式：harness + 模型 + 策略 ----------
+
+const executionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  harness: z.object({
+    type: z.literal('dsh').default('dsh'),
+    /** 不填则用环境变量里的默认 */
+    bin: z.string().optional(),
+    home: z.string().optional(),
+  }),
   models: z.object({
     default: z.string().min(1),
     allow: z.array(z.string()).min(1),
@@ -66,24 +93,28 @@ const agentSchema = z.object({
       .array(z.object({ when: z.object({ kind: taskKindSchema }), use: z.string() }))
       .default([]),
   }),
-  policy: z
-    .object({
-      concurrency: z.number().int().min(1).default(1),
-      taskTimeoutMin: z.number().int().min(1).default(20),
-      permissionMode: z.enum(['read-only', 'workspace-write']).default('workspace-write'),
-      /** 需要审批的能力，格式 "capability" 或 "capability:write" */
-      requireApproval: z.array(z.string()).default([]),
-    })
-    .default({}),
+  concurrency: z.number().int().min(1).default(1),
+  taskTimeoutMin: z.number().int().min(1).default(20),
+  permissionMode: z.enum(['read-only', 'workspace-write']).default('workspace-write'),
+  requireApproval: z.array(z.string()).default([]),
 });
-export type AgentDef = z.infer<typeof agentSchema>;
+export type ExecutionDef = z.infer<typeof executionSchema>;
+
+/** 运行时展开后的 Agent：身份 + 执行模式合并 */
+export interface AgentDef {
+  id: string;
+  name: string;
+  description: string;
+  identityId: string;
+  executionId: string;
+  persona: string;
+  capabilities: Capabilities;
+  models: ExecutionDef['models'];
+  policy: Pick<ExecutionDef, 'concurrency' | 'taskTimeoutMin' | 'permissionMode' | 'requireApproval'>;
+  harness: ExecutionDef['harness'];
+}
 
 // ---------- 绑定 ----------
-
-const routeSchema = z.object({
-  prefix: z.string().min(1),
-  agent: z.string().min(1),
-});
 
 const bindingSchema = z.object({
   id: z.string().min(1),
@@ -94,9 +125,6 @@ const bindingSchema = z.object({
     path: z.string().optional(),
   }),
   agentId: z.string().min(1),
-  mode: z.enum(['dedicated', 'shared', 'router']).default('dedicated'),
-  /** shared 模式下的前缀路由：@bot 开发 xxx → dev-assistant */
-  routes: z.array(routeSchema).default([]),
   priority: z.number().int().default(0),
 });
 export type BindingDef = z.infer<typeof bindingSchema>;
@@ -134,7 +162,12 @@ export type WorkflowStep = z.infer<typeof stepSchema>;
 
 export interface PlatformConfig {
   dir: string;
+  /** 展开后的 Agent（身份 + 执行模式已合并），运行时只认它 */
   agents: AgentDef[];
+  /** Agent 的原始声明（只含引用） */
+  agentConfigs: AgentConfig[];
+  identities: IdentityDef[];
+  executions: ExecutionDef[];
   models: ModelDef[];
   bindings: BindingDef[];
   workflows: WorkflowDef[];
@@ -156,44 +189,88 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     if (!existsSync(path)) throw new Error(`缺少配置文件: ${path}`);
     return readYaml(path);
   };
+  const readOptional = (name: string, fallback: unknown) => {
+    const path = join(base, name);
+    return existsSync(path) ? readYaml(path) : fallback;
+  };
 
   const modelsRaw = read('models.yaml') as { models?: unknown };
   const agentsRaw = read('agents.yaml') as { agents?: unknown };
   const bindingsRaw = read('bindings.yaml') as { bindings?: unknown };
-  const workflowsRaw = existsSync(join(base, 'workflows.yaml'))
-    ? (readYaml(join(base, 'workflows.yaml')) as { workflows?: unknown })
-    : { workflows: [] };
+  const identitiesRaw = readOptional('identities.yaml', { identities: [] }) as { identities?: unknown };
+  const executionsRaw = readOptional('executions.yaml', { executions: [] }) as { executions?: unknown };
+  const workflowsRaw = readOptional('workflows.yaml', { workflows: [] }) as { workflows?: unknown };
 
   const models = z.array(modelSchema).safeParse(modelsRaw.models);
   if (!models.success) fail('models.yaml', models.error);
-  const agents = z.array(agentSchema).safeParse(agentsRaw.agents);
-  if (!agents.success) fail('agents.yaml', agents.error);
+  const agentConfigs = z.array(agentSchema).safeParse(agentsRaw.agents);
+  if (!agentConfigs.success) fail('agents.yaml', agentConfigs.error);
+  const identities = z.array(identitySchema).safeParse(identitiesRaw.identities);
+  if (!identities.success) fail('identities.yaml', identities.error);
+  const executions = z.array(executionSchema).safeParse(executionsRaw.executions);
+  if (!executions.success) fail('executions.yaml', executions.error);
   const bindings = z.array(bindingSchema).safeParse(bindingsRaw.bindings);
   if (!bindings.success) fail('bindings.yaml', bindings.error);
   const workflows = z.array(workflowSchema).safeParse(workflowsRaw.workflows ?? []);
   if (!workflows.success) fail('workflows.yaml', workflows.error);
 
   const modelIds = new Set(models.data.map((m) => m.id));
-  const agentIds = new Set(agents.data.map((a) => a.id));
+  const identityById = new Map(identities.data.map((i) => [i.id, i]));
+  const executionById = new Map(executions.data.map((e) => [e.id, e]));
 
-  // 交叉校验：引用了不存在的模型或 Agent，启动就报错，别等到运行时
-  for (const agent of agents.data) {
-    for (const id of [agent.models.default, ...agent.models.allow, ...agent.models.prefer.map((p) => p.use)]) {
-      if (!modelIds.has(id)) throw new Error(`agents.yaml: ${agent.id} 引用了未注册的模型 ${id}`);
+  // 执行模式引用的模型必须存在
+  for (const execution of executions.data) {
+    for (const id of [
+      execution.models.default,
+      ...execution.models.allow,
+      ...execution.models.prefer.map((p) => p.use),
+    ]) {
+      if (!modelIds.has(id)) throw new Error(`executions.yaml: ${execution.id} 引用了未注册的模型 ${id}`);
     }
-    if (!agent.models.allow.includes(agent.models.default)) {
-      throw new Error(`agents.yaml: ${agent.id} 的 default 模型 ${agent.models.default} 不在 allow 列表里`);
+    if (!execution.models.allow.includes(execution.models.default)) {
+      throw new Error(`executions.yaml: ${execution.id} 的默认模型不在 allow 列表里`);
     }
   }
+
+  // 展开 Agent：身份 + 执行模式
+  const expanded: AgentDef[] = agentConfigs.data.map((agent) => {
+    const identity = identityById.get(agent.identity);
+    if (!identity) throw new Error(`agents.yaml: ${agent.id} 引用了不存在的身份 ${agent.identity}`);
+    const execution = executionById.get(agent.execution);
+    if (!execution) throw new Error(`agents.yaml: ${agent.id} 引用了不存在的执行模式 ${agent.execution}`);
+    return {
+      id: agent.id,
+      name: agent.name,
+      description: agent.description,
+      identityId: identity.id,
+      executionId: execution.id,
+      persona: identity.persona,
+      capabilities: identity.capabilities,
+      models: execution.models,
+      harness: execution.harness,
+      policy: {
+        concurrency: execution.concurrency,
+        taskTimeoutMin: execution.taskTimeoutMin,
+        permissionMode: execution.permissionMode,
+        requireApproval: execution.requireApproval,
+      },
+    };
+  });
+
+  const agentIds = new Set(expanded.map((a) => a.id));
+
+  // 渠道排他：同一个「应用 × 群」只能绑一个 Agent
+  const seen = new Map<string, string>();
   for (const binding of bindings.data) {
     if (!agentIds.has(binding.agentId)) {
       throw new Error(`bindings.yaml: ${binding.id} 指向不存在的 Agent ${binding.agentId}`);
     }
-    for (const route of binding.routes) {
-      if (!agentIds.has(route.agent)) {
-        throw new Error(`bindings.yaml: ${binding.id} 的前缀 ${route.prefix} 指向不存在的 Agent ${route.agent}`);
-      }
+    const key = `${binding.channel}:${binding.channelKey.appId ?? ''}:${binding.channelKey.chatId ?? binding.channelKey.path ?? ''}`;
+    const owner = seen.get(key);
+    if (owner && owner !== binding.agentId) {
+      throw new Error(`bindings.yaml: 渠道 ${key} 同时绑定了 ${owner} 和 ${binding.agentId}，一个渠道只能绑一个 Agent`);
     }
+    seen.set(key, binding.agentId);
   }
 
   for (const workflow of workflows.data) {
@@ -206,7 +283,10 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
 
   return {
     dir: base,
-    agents: agents.data,
+    agents: expanded,
+    agentConfigs: agentConfigs.data,
+    identities: identities.data,
+    executions: executions.data,
     models: models.data,
     bindings: bindings.data,
     workflows: workflows.data,
@@ -218,8 +298,13 @@ export function saveConfig(config: PlatformConfig): void {
   const write = (name: string, data: unknown) =>
     writeFileSync(join(config.dir, name), stringify(data, { lineWidth: 0 }), 'utf8');
 
+  // agents.yaml 只存引用，身份与执行模式分开存
+  const refs = config.agentConfigs;
+
   write('models.yaml', { models: config.models });
-  write('agents.yaml', { agents: config.agents });
+  write('identities.yaml', { identities: config.identities });
+  write('executions.yaml', { executions: config.executions });
+  write('agents.yaml', { agents: refs });
   write('bindings.yaml', { bindings: config.bindings });
   if (config.workflows.length > 0) write('workflows.yaml', { workflows: config.workflows });
 }

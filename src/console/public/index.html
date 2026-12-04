@@ -208,6 +208,7 @@
 </style>
 </head>
 <body>
+
 <div class="shell">
   <aside class="rail">
     <div class="brand"><b>NIGHTBOAT</b><span>agent platform</span></div>
@@ -217,10 +218,9 @@
       <div id="foot-meta">—</div>
     </div>
   </aside>
-
   <main>
     <div class="head">
-      <h1 id="page-title">概览</h1>
+      <h1 id="page-title">Agents</h1>
       <span class="sub" id="page-sub"></span>
       <div class="spacer"></div>
       <span class="muted" id="sync" style="font-size:12px"></span>
@@ -244,39 +244,57 @@
 
 <script>
 const PAGES = [
-  { id: 'overview', label: '概览', sub: '今天需要你处理的事' },
-  { id: 'tasks',    label: '任务', sub: '每一次执行与产出' },
-  { id: 'approvals',label: '审批', sub: '权限与发布兜口' },
-  { id: 'agents',   label: 'Agents', sub: '身份、能力与模型' },
-  { id: 'bindings', label: '绑定', sub: '群与 Agent 的对应关系' },
-  { id: 'memory',   label: '记忆', sub: '跨任务保留的结论与脚本' },
-  { id: 'flows',    label: '流程', sub: '固定步骤与人工节点' },
+  ['agents', 'Agents'],
+  ['capabilities', '能力'],
+  ['identities', '身份'],
+  ['executions', '执行模式'],
+  ['channels', '渠道'],
+  ['tasks', '任务'],
+  ['approvals', '审批'],
+  ['memory', '记忆'],
+  ['flows', '流程'],
 ];
+const SUBS = {
+  agents: '身份 + 执行模式 + 渠道',
+  capabilities: '平台内置的能力单元',
+  identities: '能力组合与提示词，可被多个 Agent 复用',
+  executions: 'harness、模型、沙箱与审批规则',
+  channels: '机器人 × 群，一个渠道只能归一个 Agent',
+  tasks: '每一次执行与产出',
+  approvals: '权限与发布兜口',
+  memory: '跨任务保留的结论与脚本',
+  flows: '固定步骤与人工节点',
+};
 const ICONS = {
-  overview: 'M3 3h6v6H3zM11 3h6v4h-6zM11 9h6v8h-6zM3 11h6v6H3z',
+  agents: 'M10 3a3 3 0 110 6 3 3 0 010-6zM4 17c0-3 2.7-5 6-5s6 2 6 5',
+  capabilities: 'M4 4h5v5H4zM11 4h5v5h-5zM4 11h5v5H4zM11 11h5v5h-5',
+  identities: 'M10 3l6 3v4c0 3-2.5 5-6 7-3.5-2-6-4-6-7V6z',
+  executions: 'M4 5h12M4 10h8M4 15h12M15 8l3 2-3 2',
+  channels: 'M7 12H5a3 3 0 010-6h4M13 6h2a3 3 0 010 6h-4M7 9h6',
   tasks: 'M3 4h14M3 9h10M3 14h14M3 19h8',
   approvals: 'M10 2l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V5z',
-  agents: 'M10 3a3 3 0 110 6 3 3 0 010-6zM4 17c0-3 2.7-5 6-5s6 2 6 5',
-  bindings: 'M7 12H5a3 3 0 010-6h4M13 6h2a3 3 0 010 6h-4M7 9h6',
   memory: 'M4 4h9l3 3v9H4zM13 4v3h3',
   flows: 'M4 5h5v4H4zM11 11h5v4h-5zM6.5 9v2h7',
 };
+
 const qpToken = new URLSearchParams(location.search).get('token');
 if (qpToken) localStorage.setItem('nb_token', qpToken);
 let token = localStorage.getItem('nb_token') || '';
-let state = { agents: [], models: [], bindings: [], workflows: [], tasks: [], approvals: [], notes: [] };
-let page = (location.hash || '#overview').slice(1);
-let selected = { task: null, agent: null, workflow: null };
+let state = { agents: [], agentConfigs: [], identities: [], executions: [], models: [], bindings: [], capabilities: [], tasks: [], approvals: [], notes: [], workflows: [] };
+let page = (location.hash || '#agents').slice(1);
 let loaded = false;
+let wizard = null;
+let drawerCtx = null;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (ts) => { if (!ts) return '—'; const d = new Date(ts * 1000); const now = Date.now() / 1000; const diff = now - ts;
-  if (diff < 60) return '刚刚'; if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前'; if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
+const fmt = (ts) => { if (!ts) return '—'; const d = new Date(ts * 1000); const diff = Date.now() / 1000 - ts;
+  if (diff < 60) return '刚刚'; if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前';
+  if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); }
-function saveToken() { token = $('token').value.trim(); localStorage.setItem('nb_token', token); toast('已保存 token'); refresh(); }
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
+function saveToken() { token = $('token').value.trim(); localStorage.setItem('nb_token', token); toast('已保存'); refresh(); }
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', 'x-console-token': token, ...(opts.headers || {}) } });
@@ -292,340 +310,467 @@ const STATUS = {
   awaiting_approval: ['pend', '待确认'], needs_input: ['pend', '需补充'],
   failed: ['err', '失败'], denied: ['err', '已拒绝'], rejected: ['err', '已驳回'], expired: ['err', '已过期'],
 };
-function status(s) { const [k, label] = STATUS[s] || ['', s || '—']; return `<span class="status ${k}"><i></i>${esc(label)}</span>`; }
+const status = (s) => { const [k, label] = STATUS[s] || ['', s || '—']; return `<span class="status ${k}"><i></i>${esc(label)}</span>`; };
 
 function renderNav() {
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
-  $('nav').innerHTML = PAGES.map((p) => {
-    const n = p.id === 'approvals' && pending ? `<span class="count">${pending}</span>` : '';
-    const icon = ICONS[p.id] ? `<svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[p.id]}"/></svg>` : '';
-    return `<button class="${p.id === page ? 'on' : ''}" onclick="go('${p.id}')">${icon}<span>${p.label}</span>${n}</button>`;
+  $('nav').innerHTML = PAGES.map(([id, label]) => {
+    const n = id === 'approvals' && pending ? `<span class="count">${pending}</span>` : '';
+    return `<button class="${id === page ? 'on' : ''}" onclick="go('${id}')">
+      <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[id] || ''}"/></svg>
+      <span>${label}</span>${n}</button>`;
   }).join('');
 }
-function go(id) { page = id; location.hash = id; selected = { task: null, agent: null, workflow: null }; render(); }
-function setSub(text) { const p = PAGES.find((x) => x.id === page); $('page-title').textContent = p.label; $('page-sub').textContent = text ?? p.sub; }
+function go(id) { page = id; location.hash = id; wizard = null; render(); }
+function setSub(text) { $('page-title').textContent = (PAGES.find((p) => p[0] === page) || ['', ''])[1]; $('page-sub').textContent = text ?? SUBS[page] ?? ''; }
 
 async function refresh() {
   try {
     state = await api('/api/state');
     loaded = true;
-    $('live-dot').classList.remove('off');
-    $('live-text').textContent = '服务正常';
-    $('foot-meta').textContent = `${state.agents.length} Agent · ${state.bindings.length} 绑定 · ${state.tasks.length} 任务`;
-    const sync = document.getElementById('sync');
-    if (sync) sync.textContent = `刚刷新 · 每 20 秒自动`;
+    $('live-dot').classList.remove('off'); $('live-text').textContent = '服务正常';
+    $('foot-meta').textContent = `${state.agents.length} Agent · ${state.identities.length} 身份 · ${state.bindings.length} 渠道`;
+    const sync = $('sync'); if (sync) sync.textContent = '刚刷新 · 每 20 秒自动';
     render();
   } catch (e) {
     loaded = false;
-    $('live-dot').classList.add('off');
-    $('live-text').textContent = '未连接';
+    $('live-dot').classList.add('off'); $('live-text').textContent = '未连接';
     $('main').innerHTML = `<div class="err-panel">${esc(e.message)}<div class="muted" style="margin-top:6px">在右上角填入 token 后保存。</div></div>`;
   }
 }
 
 function render() {
   renderNav();
-  $('main').classList.toggle('flush', page === 'agents');
   if (!loaded) return;
-  const fn = { overview: viewOverview, tasks: viewTasks, approvals: viewApprovals, agents: viewAgents, bindings: viewBindings, memory: viewMemory, flows: viewFlows }[page] || viewOverview;
-  fn();
-  if (selected.task) openTask(selected.task, true);
-  if (selected.agent) openAgent(selected.agent, true);
-  if (selected.workflow) openFlow(selected.workflow, true);
+  ({ agents: viewAgents, capabilities: viewCapabilities, identities: viewIdentities, executions: viewExecutions,
+     channels: viewChannels, tasks: viewTasks, approvals: viewApprovals, memory: viewMemory, flows: viewFlows }[page] || viewAgents)();
 }
 
-/* ---------------- 概览 ---------------- */
-function viewOverview() {
-  setSub('今天需要你处理的事');
-  const pending = state.approvals.filter((a) => a.status === 'pending');
-  const toPublish = state.tasks.filter((t) => t.status === 'awaiting_approval');
-  const today = state.tasks.filter((t) => t.created_at > Date.now() / 1000 - 86400);
-  const failed = state.tasks.filter((t) => t.status === 'failed');
+/* ================= Agents ================= */
+function agentChannelCount(id) { return state.bindings.filter((b) => b.agentId === id).length; }
 
-  const todoRows = [
-    ...pending.map((a) => ({ kind: '审批', id: a.id, who: a.agent_id, what: `${a.capability}:${a.scope} · ${a.subject}`, t: a.created_at,
-      acts: `<button class="btn sm ok" onclick="decide(${a.id},true)">批准</button><button class="btn sm danger" onclick="decide(${a.id},false)">拒绝</button>` })),
-    ...toPublish.map((t) => ({ kind: '待发布', id: t.id, who: t.agent_id, what: `#${t.id} ${t.input.slice(0, 40)}`, t: t.created_at,
-      acts: `<button class="btn sm primary" onclick="publish(${t.id})">发布</button><button class="btn sm ghost" onclick="openTask(${t.id})">查看</button>` })),
-  ].sort((a, b) => b.t - a.t);
-
+function viewAgents() {
+  setSub(`${state.agents.length} 个 Agent`);
   $('main').innerHTML = `
-    <div class="stats">
-      <div class="stat"><div class="n ${pending.length ? 'warn' : ''}">${pending.length}</div><div class="l">待审批</div></div>
-      <div class="stat"><div class="n ${toPublish.length ? 'warn' : ''}">${toPublish.length}</div><div class="l">待发布</div></div>
-      <div class="stat"><div class="n">${today.length}</div><div class="l">近 24 小时任务</div></div>
-      <div class="stat"><div class="n ${failed.length ? 'warn' : ''}">${failed.length}</div><div class="l">失败</div></div>
+    <div class="row" style="margin-bottom:14px">
+      <button class="btn primary" onclick="startWizard()">新建 Agent</button>
+      <div class="grow"></div>
+      <span class="muted">一个 Agent = 身份 + 执行模式 + 渠道</span>
     </div>
-
-    <h2 class="sec">需要你处理</h2>
-    ${todoRows.length ? todoRows.map((r) => `
-      <div class="todo">
-        <div>
-          <div class="who"><span class="mono muted">#${r.id}</span> ${esc(r.who)} <span class="muted">· ${r.kind}</span>
-            <span class="muted" style="margin-left:8px">${fmt(r.t)}</span></div>
-          <div class="what">${esc(r.what)}</div>
-        </div>
-        <div class="acts">${r.acts}</div>
-      </div>`).join('') : `<div class="empty">没有待办。审批和发布都会出现在这里。</div>`}
-
-    <h2 class="sec">最近任务</h2>
-    ${taskTable(state.tasks.slice(0, 8))}
-  `;
+    <div class="table-wrap"><table>
+      <thead><tr><th>Agent</th><th>身份</th><th>执行模式</th><th class="hide-sm">渠道</th><th class="right">操作</th></tr></thead>
+      <tbody>
+      ${state.agents.map((a) => `
+        <tr class="click" onclick="openAgent('${esc(a.id)}')">
+          <td><div class="cell-main">${esc(a.name)}</div><div class="cell-sub mono">${esc(a.id)}</div></td>
+          <td>${esc(identityName(a.identityId))}</td>
+          <td>${esc(executionName(a.executionId))}</td>
+          <td class="hide-sm">${agentChannelCount(a.id)} 个</td>
+          <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();removeAgent('${esc(a.id)}')">删除</button></td>
+        </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有 Agent，点右上角新建</div></td></tr>`}
+      </tbody>
+    </table></div>`;
 }
+const identityName = (id) => (state.identities.find((i) => i.id === id) || {}).name || id;
+const executionName = (id) => (state.executions.find((e) => e.id === id) || {}).name || id;
 
-/* ---------------- 任务 ---------------- */
-function taskTable(tasks) {
-  if (!tasks.length) return `<div class="empty">还没有任务</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>#</th><th>Agent</th><th>输入</th><th>状态</th><th class="hide-sm">模型</th><th class="right hide-sm">时间</th></tr></thead><tbody>
-    ${tasks.map((t) => `<tr class="click" onclick="openTask(${t.id})">
-      <td class="mono muted">${t.id}</td>
-      <td>${esc(t.agent_id)}</td>
-      <td><div class="cell-main">${esc(t.input.slice(0, 46))}</div><div class="cell-sub">${esc((t.summary || '').slice(0, 40) || '—')}</div></td>
-      <td>${status(t.status)}</td>
-      <td class="mono muted hide-sm">${esc(t.model_used || '—')}</td>
-      <td class="right muted hide-sm">${fmt(t.created_at)}</td>
-    </tr>`).join('')}
-  </tbody></table></div>`;
-}
-function viewTasks() {
-  setSub(`${state.tasks.length} 个任务`);
-  $('main').innerHTML = `<div style="margin:-10px 0 14px; display:flex; gap:8px">
-      <button class="btn" onclick="refresh()">刷新</button>
-    </div>` + taskTable(state.tasks);
-}
-async function openTask(id, keep) {
-  const t = state.tasks.find((x) => x.id === id);
-  if (!t) return;
-  selected.task = id;
-  $('drawer-title').innerHTML = `任务 <span class="mono">#${t.id}</span>`;
+function openAgent(id) {
+  const a = state.agents.find((x) => x.id === id);
+  if (!a) return;
+  const channels = state.bindings.filter((b) => b.agentId === id);
+  const ident = state.identities.find((i) => i.id === a.identityId);
+  const exec = state.executions.find((e) => e.id === a.executionId);
+  $('drawer-title').textContent = a.name;
   $('drawer-body').innerHTML = `
     <dl class="kv">
-      <dt>Agent</dt><dd>${esc(t.agent_id)}</dd>
-      <dt>状态</dt><dd>${status(t.status)}</dd>
-      <dt>模型</dt><dd class="mono">${esc(t.model_used || '—')}</dd>
-      <dt>时间</dt><dd>${fmt(t.created_at)}</dd>
-      <dt>来源</dt><dd class="mono">${esc(t.channel)}${t.channel_key ? ' · ' + esc(t.channel_key.split(':').pop()) : ''}</dd>
+      <dt>id</dt><dd class="mono">${esc(a.id)}</dd>
+      <dt>简介</dt><dd>${esc(a.description || '—')}</dd>
+      <dt>身份</dt><dd><a href="#" onclick="closeDrawer();go('identities');openIdentity('${esc(a.identityId)}');return false">${esc(identityName(a.identityId))}</a></dd>
+      <dt>执行模式</dt><dd><a href="#" onclick="closeDrawer();go('executions');openExecution('${esc(a.executionId)}');return false">${esc(executionName(a.executionId))}</a></dd>
     </dl>
-    <div><div class="muted" style="margin-bottom:6px">输入</div><pre class="block">${esc(t.input)}</pre></div>
-    <div><div class="muted" style="margin-bottom:6px">输出</div><pre class="block">${esc(t.summary || t.error || '（无）')}</pre></div>
-  `;
-  $('drawer-foot').innerHTML = `
-    <button class="btn" onclick="rerun(${t.id})">重跑</button>
-    <div class="grow"></div>
-    <button class="btn primary" onclick="publish(${t.id})">发布</button>`;
+    <div>
+      <div class="muted" style="margin-bottom:6px">提示词</div>
+      <pre class="block">${esc(ident ? ident.persona : '')}</pre>
+    </div>
+    <div>
+      <div class="muted" style="margin-bottom:6px">能力</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        ${Object.keys(a.capabilities || {}).map((k) => `<span class="btn sm" style="pointer-events:none">${esc(k)}</span>`).join('') || '<span class="muted">无</span>'}
+      </div>
+    </div>
+    <div>
+      <div class="muted" style="margin-bottom:6px">harness</div>
+      <pre class="block">${esc(JSON.stringify({ harness: exec ? exec.harness : a.harness, models: a.models, policy: a.policy }, null, 2))}</pre>
+    </div>
+    <div>
+      <div class="row"><div class="muted">渠道</div><div class="grow"></div></div>
+      ${channels.length ? channels.map((b) => `<div class="todo"><div><div class="who mono">${esc(b.channelKey.chatId)}</div><div class="what">${esc(b.id)} · ${esc(b.channelKey.appId)}</div></div>
+        <div class="acts"><button class="btn sm" onclick="unbind('${esc(b.id)}')">解绑</button></div></div>`).join('') : `<div class="muted">还没有绑定渠道，它无法从群或接口接活</div>`}
+      <div style="margin-top:8px"><button class="btn sm" onclick="bindChannelTo('${esc(a.id)}')">绑定空闲渠道</button></div>
+    </div>`;
+  $('drawer-foot').innerHTML = `<button class="btn danger" onclick="removeAgent('${esc(a.id)}')">删除 Agent</button>`;
   openDrawer();
 }
 
-/* ---------------- 审批 ---------------- */
-function viewApprovals() {
-  const list = state.approvals;
-  setSub(`${list.filter((a) => a.status === 'pending').length} 条待处理`);
-  $('main').innerHTML = list.length ? `<div class="table-wrap"><table><thead><tr><th>#</th><th>Agent</th><th>申请</th><th>说明</th><th>状态</th><th class="hide-sm">时间</th><th class="right">操作</th></tr></thead><tbody>
-    ${list.map((a) => `<tr>
-      <td class="mono muted">${a.id}</td>
-      <td>${esc(a.agent_id)}</td>
-      <td class="mono">${esc(a.capability)}<span class="muted">:${esc(a.scope)}</span></td>
-      <td>${esc(a.subject)}</td>
-      <td>${status(a.status)}</td>
-      <td class="muted hide-sm">${fmt(a.created_at)}</td>
-      <td class="right">${a.status === 'pending'
-        ? `<button class="btn sm ok" onclick="decide(${a.id},true)">批准</button> <button class="btn sm danger" onclick="decide(${a.id},false)">拒绝</button>`
-        : '<span class="muted">—</span>'}</td>
-    </tr>`).join('')}
-  </tbody></table></div>` : `<div class="empty">没有审批记录</div>`;
+/* --------- 新建向导 --------- */
+function startWizard() {
+  wizard = { step: 1, id: '', name: '', description: '', identity: state.identities[0]?.id || '', execution: state.executions[0]?.id || '', channels: [] };
+  renderWizard();
 }
-
-/* ---------------- Agents ---------------- */
-function viewAgents() {
-  setSub(`${state.agents.length} 个 Agent`);
-  $('main').innerHTML = `<div class="split">
-    <div class="list">
-      ${state.agents.map((a) => `<div class="item ${selected.agent === a.id ? 'on' : ''}" onclick="openAgent('${esc(a.id)}')">
-        <div class="t">${esc(a.name)}</div>
-        <div class="s"><span class="mono">${esc(a.id)}</span><span>${esc(a.models.default)}</span><span>${Object.keys(a.capabilities || {}).length} 项能力</span></div>
-      </div>`).join('')}
+function renderWizard() {
+  const w = wizard;
+  const steps = ['基本信息', '身份', '执行模式', '渠道与复核'];
+  $('drawer-title').textContent = '新建 Agent';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:6px;margin-bottom:16px">
+      ${steps.map((s, i) => `<span class="status ${i + 1 === w.step ? 'pend' : i + 1 < w.step ? 'ok' : ''}"><i></i>${i + 1}. ${s}</span>`).join('')}
     </div>
-    <div class="detail" id="agent-detail"><div class="empty">选择一个 Agent</div></div>
-  </div>`;
-  if (!selected.agent && state.agents[0]) openAgent(state.agents[0].id);
-  else if (selected.agent) openAgent(selected.agent, true);
-}
-
-function openAgent(id, keep) {
-  const a = state.agents.find((x) => x.id === id);
-  if (!a) return;
-  selected.agent = id;
-  setSub('');
-  const detail = $('agent-detail');
-  if (!detail) return;
-  const caps = Object.entries(a.capabilities || {});
-  detail.innerHTML = `<div class="detail-inner">
-    <div class="row" style="margin-bottom:18px">
-      <div><div style="font-size:16px; font-weight:600">${esc(a.name)}</div><div class="mono muted">${esc(a.id)}</div></div>
-      <div class="grow"></div>
-      <span class="mono muted">默认模型 ${esc(a.models.default)}</span>
-    </div>
-
-    <label class="field"><span>角色提示词 · 每次任务前注入，决定它的行事风格与回答原则（不是打招呼的话）</span>
-      <textarea id="persona" rows="7">${esc(a.persona)}</textarea></label>
-
-    <div class="row" style="margin-top:16px; align-items:flex-start; gap:24px">
-      <label class="field" style="width:220px"><span>默认模型</span>
-        <select id="model">${state.models.map((m) => `<option ${m.id === a.models.default ? 'selected' : ''}>${esc(m.id)}</option>`).join('')}</select>
-      </label>
-      <div style="flex:1">
-        <div class="muted" style="margin-bottom:6px">能力</div>
-        <div class="row" style="flex-wrap:wrap; gap:6px">
-          ${caps.length ? caps.map(([k, v]) => {
-            const detailText = k === 'repo' ? `${v.repo} · ${v.mode}` : k === 'deploy' ? '可发布' : '';
-            return `<span class="btn sm" style="pointer-events:none">${esc(k)}${detailText ? ` <span class="muted">${esc(detailText)}</span>` : ''}</span>`;
-          }).join('') : '<span class="muted">无</span>'}
-        </div>
+    ${w.step === 1 ? `
+      <label class="field"><span>id（小写字母/数字/连字符，创建后不可改）</span><input id="w-id" class="mono" value="${esc(w.id)}" placeholder="dev-assistant" /></label>
+      <label class="field"><span>名称</span><input id="w-name" value="${esc(w.name)}" placeholder="开发助理" /></label>
+      <label class="field"><span>简介</span><input id="w-desc" value="${esc(w.description)}" placeholder="持有 cloth-manager，负责开发与发布" /></label>
+    ` : ''}
+    ${w.step === 2 ? `
+      ${state.identities.length ? `<label class="field"><span>选择一个身份</span><select id="w-identity">${state.identities.map((i) => `<option value="${esc(i.id)}" ${i.id === w.identity ? 'selected' : ''}>${esc(i.name)} · ${Object.keys(i.capabilities || {}).join('/')}</option>`).join('')}</select></label>
+      <pre class="block">${esc((state.identities.find((i) => i.id === w.identity) || {}).persona || '')}</pre>`
+      : `<div class="notice">还没有身份。先去「身份」页建一个，再回来创建 Agent。</div>`}
+    ` : ''}
+    ${w.step === 3 ? `
+      ${state.executions.length ? `<label class="field"><span>执行模式</span><select id="w-execution">${state.executions.map((e) => `<option value="${esc(e.id)}" ${e.id === w.execution ? 'selected' : ''}>${esc(e.name)} · ${esc(e.models.default)} · ${esc(e.permissionMode)}</option>`).join('')}</select></label>
+      <pre class="block">${esc(JSON.stringify(state.executions.find((e) => e.id === w.execution) || {}, null, 2))}</pre>`
+      : `<div class="notice">还没有执行模式。Agent 必须有 harness 才能运行，先去「执行模式」建一个。</div>`}
+    ` : ''}
+    ${w.step === 4 ? `
+      <dl class="kv">
+        <dt>id</dt><dd class="mono">${esc(w.id)}</dd>
+        <dt>名称</dt><dd>${esc(w.name)}</dd>
+        <dt>身份</dt><dd>${esc(identityName(w.identity))}</dd>
+        <dt>执行模式</dt><dd>${esc(executionName(w.execution))}</dd>
+      </dl>
+      <div>
+        <div class="muted" style="margin-bottom:6px">绑定空闲渠道（可留空，之后在详情里绑）</div>
+        ${freeChannels().length ? freeChannels().map((c) => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line-soft)">
+          <div><span class="mono">${esc(c.id)}</span> <span class="muted">${esc(c.channelKey.chatId)}</span></div>
+          <label class="row" style="width:auto;gap:6px"><input type="checkbox" style="width:auto" value="${esc(c.id)}" ${w.channels.includes(c.id) ? 'checked' : ''} onchange="toggleWizardChannel(this)" />绑定</label>
+        </div>`).join('') : '<div class="muted">没有空闲渠道</div>'}
       </div>
-    </div>
-
-    <h2 class="sec">策略</h2>
-    <dl class="kv">
-      <dt>可用模型</dt><dd class="mono">${esc((a.models.allow || []).join(' · '))}</dd>
-      <dt>并发</dt><dd>${esc(String(a.policy.concurrency))}</dd>
-      <dt>超时</dt><dd>${esc(String(a.policy.taskTimeoutMin))} 分钟</dd>
-      <dt>沙箱</dt><dd class="mono">${esc(a.policy.permissionMode)}</dd>
-      <dt>需审批</dt><dd>${(a.policy.requireApproval || []).length ? esc(a.policy.requireApproval.join(' · ')) : '<span class="muted">无</span>'}</dd>
-    </dl>
-
-    <div class="row" style="margin-top:20px">
-      <button class="btn primary" onclick="saveAgent('${esc(a.id)}')">保存修改</button>
-      <span class="muted">保存后写回 YAML 并立即热重载</span>
-    </div></div>`;
+    ` : ''}`;
+  $('drawer-foot').innerHTML = `
+    ${w.step > 1 ? `<button class="btn" onclick="wizardStep(-1)">上一步</button>` : ''}
+    <div class="grow"></div>
+    ${w.step < 4 ? `<button class="btn primary" onclick="wizardStep(1)">下一步</button>`
+      : `<button class="btn primary" onclick="createAgent()">创建</button>`}`;
+  if (w.step === 2) $('w-identity').onchange = (e) => { wizard.identity = e.target.value; renderWizard(); };
+  if (w.step === 3) $('w-execution').onchange = (e) => { wizard.execution = e.target.value; renderWizard(); };
+  openDrawer();
 }
-
-async function saveAgent(id) {
-  const persona = $('persona').value;
-  const def = $('model').value;
-  const agent = state.agents.find((a) => a.id === id);
-  const allow = Array.from(new Set([...(agent.models.allow || []), def]));
+function freeChannels() {
+  const used = new Set(state.bindings.map((b) => `${b.channelKey.appId}:${b.channelKey.chatId}`));
+  return state.bindings.filter((b) => false); // 渠道条目本身即绑定，空闲渠道来自未绑定列表（暂无独立列表）
+}
+function toggleWizardChannel(el) {
+  wizard.channels = el.checked ? [...wizard.channels, el.value] : wizard.channels.filter((x) => x !== el.value);
+}
+function wizardStep(delta) {
+  const w = wizard;
+  if (delta > 0 && w.step === 1) {
+    w.id = $('w-id').value.trim(); w.name = $('w-name').value.trim(); w.description = $('w-desc').value.trim();
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(w.id)) return toast('id 不合法');
+    if (!w.name) return toast('名称必填');
+  }
+  if (delta > 0 && w.step === 2) { w.identity = $('w-identity')?.value || w.identity; if (!w.identity) return toast('先创建身份'); }
+  if (delta > 0 && w.step === 3) { w.execution = $('w-execution')?.value || w.execution; if (!w.execution) return toast('先创建执行模式'); }
+  w.step = Math.min(4, Math.max(1, w.step + delta));
+  renderWizard();
+}
+async function createAgent() {
   try {
-    await api('/api/agents/' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify({ persona, models: { default: def, allow } }) });
-    toast('已保存');
-    await refresh();
-  } catch (e) { toast('保存失败：' + e.message); }
+    await api('/api/agents', { method: 'POST', body: JSON.stringify({ id: wizard.id, name: wizard.name, description: wizard.description, identity: wizard.identity, execution: wizard.execution }) });
+    toast('已创建');
+    closeDrawer(); wizard = null; await refresh();
+  } catch (e) { toast('创建失败：' + e.message); }
+}
+async function removeAgent(id) {
+  const data = state.tasks.filter((t) => t.agent_id === id).length;
+  if (!confirm(`删除 ${id}？\n\n会一并删除：任务 ${data} 条、记忆、审批记录，并解绑它的渠道。不可恢复。`)) return;
+  try { await api('/api/agents/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); closeDrawer(); await refresh(); }
+  catch (e) { toast('删除失败：' + e.message); }
 }
 
-/* ---------------- 绑定 ---------------- */
-function viewBindings() {
-  setSub(`${state.bindings.length} 条`);
-  $('main').innerHTML = `<div class="table-wrap"><table><thead><tr><th>群 / 身份</th><th>Agent</th><th>模式</th><th>前缀路由</th><th class="right">操作</th></tr></thead><tbody>
-    ${state.bindings.map((b) => `<tr>
-      <td><div>${esc(b.id)}</div><div class="cell-sub mono">${esc(b.channelKey.chatId || b.channelKey.path || b.channel)}</div></td>
-      <td><select id="bagent-${esc(b.id)}">${state.agents.map((a) => `<option value="${esc(a.id)}" ${a.id === b.agentId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
-      <td><select id="bmode-${esc(b.id)}">${['dedicated', 'shared', 'router'].map((m) => `<option ${m === b.mode ? 'selected' : ''}>${m}</option>`).join('')}</select></td>
-      <td><input id="broutes-${esc(b.id)}" class="mono" value='${esc(JSON.stringify(b.routes || []))}' /></td>
-      <td class="right"><button class="btn sm primary" onclick="saveBinding('${esc(b.id)}')">保存</button></td>
+/* ================= 能力 ================= */
+function viewCapabilities() {
+  setSub(`${state.capabilities.length} 种内置能力`);
+  $('main').innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>能力</th><th>说明</th><th class="hide-sm">参数</th><th class="right">被多少身份使用</th></tr></thead><tbody>
+    ${state.capabilities.map((c) => `<tr>
+      <td><div class="cell-main mono">${esc(c.id)}</div><div class="cell-sub">${esc(c.name)}</div></td>
+      <td>${esc(c.desc)}</td>
+      <td class="mono muted hide-sm">${esc(c.params)}</td>
+      <td class="right">${c.usedBy}</td>
     </tr>`).join('')}
   </tbody></table></div>
-  <div class="muted" style="margin-top:12px">前缀路由写法：<span class="mono">[{"prefix":"开发","agent":"dev-assistant"}]</span></div>`;
-}
-async function saveBinding(id) {
-  const agentId = $('bagent-' + id).value;
-  const mode = $('bmode-' + id).value;
-  let routes = [];
-  try { routes = JSON.parse($('broutes-' + id).value || '[]'); } catch { return toast('前缀路由不是合法 JSON'); }
-  try { await api('/api/bindings/' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify({ agentId, mode, routes }) }); toast('已保存'); await refresh(); }
-  catch (e) { toast('保存失败：' + e.message); }
+  <div class="muted" style="margin-top:12px">能力由平台内置，身份从目录里勾选并填写参数。</div>`;
 }
 
-/* ---------------- 记忆 ---------------- */
+/* ================= 身份 ================= */
+function viewIdentities() {
+  setSub(`${state.identities.length} 个身份`);
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:14px"><button class="btn primary" onclick="openIdentity()">新建身份</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>身份</th><th>能力</th><th class="hide-sm">被引用</th><th class="right">操作</th></tr></thead><tbody>
+      ${state.identities.map((i) => `<tr class="click" onclick="openIdentity('${esc(i.id)}')">
+        <td><div class="cell-main">${esc(i.name)}</div><div class="cell-sub mono">${esc(i.id)}</div></td>
+        <td class="mono">${Object.entries(i.capabilities || {}).map(([k, v]) => k === 'repo' ? `repo:${v.repo}` : k).join(' · ')}</td>
+        <td class="hide-sm">${refsOf(i.id)} 个 Agent</td>
+        <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();removeIdentity('${esc(i.id)}')">删除</button></td>
+      </tr>`).join('') || `<tr><td colspan="4"><div class="empty">还没有身份</div></td></tr>`}
+    </tbody></table></div>`;
+}
+const refsOf = (identityId) => state.agents.filter((a) => a.identityId === identityId).length;
+
+function openIdentity(id) {
+  const i = id ? state.identities.find((x) => x.id === id) : null;
+  $('drawer-title').textContent = i ? i.name : '新建身份';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:200px"><span>id</span><input id="i-id" class="mono" value="${esc(i ? i.id : '')}" ${i ? 'disabled' : ''} /></label>
+      <label class="field grow"><span>名称</span><input id="i-name" value="${esc(i ? i.name : '')}" /></label>
+    </div>
+    <label class="field"><span>提示词（每次任务前注入）</span><textarea id="i-persona" rows="7">${esc(i ? i.persona : '')}</textarea></label>
+    <label class="field"><span>能力（JSON，键为能力名，值为参数）</span>
+      <textarea id="i-caps" class="code" rows="10">${esc(JSON.stringify(i ? i.capabilities : { memory: {}, messaging: {} }, null, 2))}</textarea></label>
+    <div class="muted">可用能力：${state.capabilities.map((c) => c.id).join('、')}</div>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveIdentity('${esc(i ? i.id : '')}')">保存</button>`;
+  openDrawer();
+}
+async function saveIdentity(origId) {
+  const id = origId || $('i-id').value.trim();
+  let caps;
+  try { caps = JSON.parse($('i-caps').value); } catch { return toast('能力不是合法 JSON'); }
+  const identity = { id, name: $('i-name').value.trim(), persona: $('i-persona').value, capabilities: caps };
+  try { await api('/api/identities', { method: 'POST', body: JSON.stringify({ identity }) }); toast('已保存'); closeDrawer(); await refresh(); }
+  catch (e) { toast('保存失败：' + e.message); }
+}
+async function removeIdentity(id) {
+  if (!confirm(`删除身份 ${id}？`)) return;
+  try { await api('/api/identities/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
+  catch (e) { toast('不能删除：' + e.message); }
+}
+
+/* ================= 执行模式 ================= */
+function viewExecutions() {
+  setSub(`${state.executions.length} 个执行模式`);
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:14px"><button class="btn primary" onclick="openExecution()">新建执行模式</button></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>执行模式</th><th>harness</th><th>默认模型</th><th class="hide-sm">沙箱</th><th class="right">操作</th></tr></thead><tbody>
+      ${state.executions.map((e) => `<tr class="click" onclick="openExecution('${esc(e.id)}')">
+        <td><div class="cell-main">${esc(e.name)}</div><div class="cell-sub mono">${esc(e.id)}</div></td>
+        <td class="mono">${esc(e.harness.type)}</td>
+        <td class="mono">${esc(e.models.default)}</td>
+        <td class="mono hide-sm">${esc(e.permissionMode)}</td>
+        <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();removeExecution('${esc(e.id)}')">删除</button></td>
+      </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有执行模式</div></td></tr>`}
+    </tbody></table></div>`;
+}
+function openExecution(id) {
+  const e = id ? state.executions.find((x) => x.id === id) : null;
+  const def = e || { id: '', name: '', harness: { type: 'dsh', bin: '', home: '' }, models: { default: 'flash', allow: ['flash'], prefer: [] }, concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write', requireApproval: [] };
+  $('drawer-title').textContent = e ? e.name : '新建执行模式';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:200px"><span>id</span><input id="e-id" class="mono" value="${esc(def.id)}" ${e ? 'disabled' : ''} /></label>
+      <label class="field grow"><span>名称</span><input id="e-name" value="${esc(def.name)}" /></label>
+    </div>
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:160px"><span>harness</span><input id="e-type" class="mono" value="${esc(def.harness.type)}" /></label>
+      <label class="field grow"><span>bin</span><input id="e-bin" class="mono" value="${esc(def.harness.bin || '')}" placeholder="/opt/echo-agent/dsh/node_modules/.bin/dsh" /></label>
+    </div>
+    <label class="field"><span>home</span><input id="e-home" class="mono" value="${esc(def.harness.home || '')}" placeholder="/opt/echo-agent/dsh-home" /></label>
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:160px"><span>默认模型</span><select id="e-model">${state.models.map((m) => `<option ${m.id === def.models.default ? 'selected' : ''}>${esc(m.id)}</option>`).join('')}</select></label>
+      <label class="field grow"><span>可用模型（逗号分隔）</span><input id="e-allow" value="${esc(def.models.allow.join(', '))}" /></label>
+    </div>
+    <div class="row" style="gap:10px">
+      <label class="field" style="width:160px"><span>沙箱</span><select id="e-sandbox"><option ${def.permissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option><option ${def.permissionMode === 'read-only' ? 'selected' : ''}>read-only</option></select></label>
+      <label class="field" style="width:140px"><span>超时（分钟）</span><input id="e-timeout" type="number" value="${def.taskTimeoutMin}" /></label>
+      <label class="field" style="width:120px"><span>并发</span><input id="e-conc" type="number" value="${def.concurrency}" /></label>
+    </div>
+    <label class="field"><span>需要审批的能力（逗号分隔）</span><input id="e-approval" class="mono" value="${esc(def.requireApproval.join(', '))}" placeholder="repo:write, deploy" /></label>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveExecution('${esc(e ? e.id : '')}')">保存</button>`;
+  openDrawer();
+}
+async function saveExecution(origId) {
+  const id = origId || $('e-id').value.trim();
+  const execution = {
+    id,
+    name: $('e-name').value.trim(),
+    harness: { type: 'dsh', bin: $('e-bin').value.trim() || undefined, home: $('e-home').value.trim() || undefined },
+    models: { default: $('e-model').value, allow: $('e-allow').value.split(',').map((s) => s.trim()).filter(Boolean), prefer: [] },
+    concurrency: Number($('e-conc').value) || 1,
+    taskTimeoutMin: Number($('e-timeout').value) || 20,
+    permissionMode: $('e-sandbox').value,
+    requireApproval: $('e-approval').value.split(',').map((s) => s.trim()).filter(Boolean),
+  };
+  try { await api('/api/executions', { method: 'POST', body: JSON.stringify({ execution }) }); toast('已保存'); closeDrawer(); await refresh(); }
+  catch (e) { toast('保存失败：' + e.message); }
+}
+async function removeExecution(id) {
+  if (!confirm(`删除执行模式 ${id}？`)) return;
+  try { await api('/api/executions/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
+  catch (e) { toast('不能删除：' + e.message); }
+}
+
+/* ================= 渠道 ================= */
+function viewChannels() {
+  setSub(`${state.bindings.length} 个渠道`);
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:14px"><button class="btn primary" onclick="openChannel()">新增渠道</button>
+      <span class="muted">一个「机器人 × 群」只能归一个 Agent</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>渠道</th><th>Agent</th><th class="hide-sm">优先级</th><th class="right">操作</th></tr></thead><tbody>
+      ${state.bindings.map((b) => `<tr>
+        <td><div class="cell-main mono">${esc(b.channelKey.chatId || b.channelKey.path || '')}</div>
+            <div class="cell-sub mono">${esc(b.id)} · ${esc(b.channelKey.appId || '')}</div></td>
+        <td><select onchange="rebind('${esc(b.id)}', this.value)">${state.agents.map((a) => `<option value="${esc(a.id)}" ${a.id === b.agentId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
+        <td class="hide-sm mono">${b.priority}</td>
+        <td class="right"><button class="btn sm danger" onclick="unbind('${esc(b.id)}')">解绑</button></td>
+      </tr>`).join('') || `<tr><td colspan="4"><div class="empty">还没有渠道</div></td></tr>`}
+    </tbody></table></div>`;
+}
+function openChannel() {
+  $('drawer-title').textContent = '新增渠道';
+  $('drawer-body').innerHTML = `
+    <label class="field"><span>渠道 id</span><input id="c-id" class="mono" placeholder="friday-sales" /></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>飞书 appId</span><input id="c-app" class="mono" placeholder="cli_xxx" /></label>
+      <label class="field grow"><span>chatId</span><input id="c-chat" class="mono" placeholder="oc_xxx" /></label>
+    </div>
+    <label class="field"><span>归属 Agent</span><select id="c-agent">${state.agents.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveChannel()">创建</button>`;
+  openDrawer();
+}
+async function saveChannel() {
+  try {
+    await api('/api/bindings', { method: 'POST', body: JSON.stringify({ id: $('c-id').value.trim(), channelKey: { appId: $('c-app').value.trim(), chatId: $('c-chat').value.trim() }, agentId: $('c-agent').value }) });
+    toast('已创建'); closeDrawer(); await refresh();
+  } catch (e) { toast('创建失败：' + e.message); }
+}
+async function rebind(id, agentId) {
+  try { await api('/api/bindings/' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify({ agentId }) }); toast('已改归属'); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
+async function unbind(id) {
+  if (!confirm(`解绑渠道 ${id}？`)) return;
+  try { await api('/api/bindings/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已解绑'); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
+async function bindChannelTo(agentId) { closeDrawer(); go('channels'); toast('在列表里把某个渠道的 Agent 改成 ' + agentId); }
+
+/* ================= 任务 ================= */
+function viewTasks() {
+  setSub(`${state.tasks.length} 个任务`);
+  $('main').innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>Agent</th><th>输入</th><th>状态</th><th class="hide-sm">模型</th><th class="right hide-sm">时间</th></tr></thead><tbody>
+    ${state.tasks.map((t) => `<tr class="click" onclick="openTask(${t.id})">
+      <td class="mono muted">${t.id}</td><td>${esc(t.agent_id)}</td>
+      <td><div class="cell-main">${esc(t.input.slice(0, 46))}</div><div class="cell-sub">${esc((t.summary || '').slice(0, 40) || '—')}</div></td>
+      <td>${status(t.status)}</td><td class="mono muted hide-sm">${esc(t.model_used || '—')}</td>
+      <td class="right muted hide-sm">${fmt(t.created_at)}</td></tr>`).join('') || `<tr><td colspan="6"><div class="empty">还没有任务</div></td></tr>`}
+    </tbody></table></div>`;
+}
+function openTask(id) {
+  const t = state.tasks.find((x) => x.id === id); if (!t) return;
+  $('drawer-title').innerHTML = `任务 <span class="mono">#${t.id}</span>`;
+  $('drawer-body').innerHTML = `
+    <dl class="kv"><dt>Agent</dt><dd>${esc(t.agent_id)}</dd><dt>状态</dt><dd>${status(t.status)}</dd>
+      <dt>模型</dt><dd class="mono">${esc(t.model_used || '—')}</dd><dt>时间</dt><dd>${fmt(t.created_at)}</dd></dl>
+    <div><div class="muted" style="margin-bottom:6px">输入</div><pre class="block">${esc(t.input)}</pre></div>
+    <div><div class="muted" style="margin-bottom:6px">输出</div><pre class="block">${esc(t.summary || t.error || '（无）')}</pre></div>`;
+  $('drawer-foot').innerHTML = `<button class="btn" onclick="rerun(${t.id})">重跑</button><div class="grow"></div><button class="btn primary" onclick="publish(${t.id})">发布</button>`;
+  openDrawer();
+}
+async function rerun(id) {
+  if (!confirm('重跑会新建任务，继续？')) return;
+  try { const r = await api(`/api/tasks/${id}/rerun`, { method: 'POST' }); toast('已执行：' + r.status); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
+async function publish(id) {
+  if (!confirm('发布会提交、推送并部署，确定？')) return;
+  try { const r = await api(`/api/tasks/${id}/publish`, { method: 'POST' }); toast(r.message || (r.ok ? '已发布' : '未发布')); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
+
+/* ================= 审批 ================= */
+function viewApprovals() {
+  setSub(`${state.approvals.filter((a) => a.status === 'pending').length} 条待处理`);
+  $('main').innerHTML = state.approvals.length ? `<div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>Agent</th><th>申请</th><th>说明</th><th>状态</th><th class="right">操作</th></tr></thead><tbody>
+    ${state.approvals.map((a) => `<tr>
+      <td class="mono muted">${a.id}</td><td>${esc(a.agent_id)}</td>
+      <td class="mono">${esc(a.capability)}<span class="muted">:${esc(a.scope)}</span></td>
+      <td>${esc(a.subject)}</td><td>${status(a.status)}</td>
+      <td class="right">${a.status === 'pending' ? `<button class="btn sm ok" onclick="decide(${a.id},true)">批准</button> <button class="btn sm danger" onclick="decide(${a.id},false)">拒绝</button>` : '<span class="muted">—</span>'}</td>
+    </tr>`).join('')}
+    </tbody></table></div>` : `<div class="empty">没有审批记录</div>`;
+}
+async function decide(id, approve) {
+  try { await api(`/api/approvals/${id}/decide`, { method: 'POST', body: JSON.stringify({ approve }) }); toast(approve ? '已批准' : '已拒绝'); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
+
+/* ================= 记忆 ================= */
 function viewMemory() {
   setSub(`${state.notes.length} 条`);
-  $('main').innerHTML = `
-    <div class="row" style="margin-bottom:14px">
-      <button class="btn" onclick="openNote()">新增记忆</button>
-      <div class="grow"></div>
-      <input id="note-q" placeholder="搜索关键词" style="max-width:260px" oninput="filterNotes()" />
-    </div>
-    <div id="notes-table">${notesTable(state.notes)}</div>`;
-}
-function notesTable(notes) {
-  if (!notes.length) return `<div class="empty">还没有记忆。Agent 写进笔记区的文件会自动出现在这里。</div>`;
-  return `<div class="table-wrap"><table><thead><tr><th>Agent</th><th>路径</th><th>内容</th><th class="hide-sm">标签</th><th class="right">操作</th></tr></thead><tbody>
-    ${notes.map((n) => `<tr class="click" onclick="openNote(${n.id})">
-      <td>${esc(n.owner)}</td>
-      <td class="mono">${esc(n.path)}</td>
+  $('main').innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>Agent</th><th>路径</th><th>内容</th><th class="right">操作</th></tr></thead><tbody>
+    ${state.notes.map((n) => `<tr class="click" onclick="openNote(${n.id})">
+      <td>${esc(n.owner)}</td><td class="mono">${esc(n.path)}</td>
       <td class="muted">${esc((n.content || '').replace(/\n/g, ' ').slice(0, 70))}</td>
-      <td class="muted hide-sm">${esc(n.tags || '—')}</td>
-      <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();delNote(${n.id})">删除</button></td>
-    </tr>`).join('')}
-  </tbody></table></div>`;
-}
-function filterNotes() {
-  const q = $('note-q').value.trim();
-  const list = q ? state.notes.filter((n) => (n.content + n.path + n.tags).includes(q)) : state.notes;
-  $('notes-table').innerHTML = notesTable(list);
+      <td class="right"><button class="btn sm danger" onclick="event.stopPropagation();delNote(${n.id})">删除</button></td></tr>`).join('') || `<tr><td colspan="4"><div class="empty">还没有记忆</div></td></tr>`}
+    </tbody></table></div>`;
 }
 function openNote(id) {
   const n = id ? state.notes.find((x) => x.id === id) : null;
   $('drawer-title').textContent = n ? n.path : '新增记忆';
   $('drawer-body').innerHTML = `
     <div class="row" style="gap:10px">
-      <label class="field" style="width:180px"><span>Agent</span>
-        <select id="n-owner">${state.agents.map((a) => `<option ${n && n.owner === a.id ? 'selected' : ''}>${esc(a.id)}</option>`).join('')}</select></label>
-      <label class="field grow"><span>路径</span><input id="n-path" class="mono" value="${esc(n ? n.path : '')}" placeholder="coat_task.md" /></label>
+      <label class="field" style="width:180px"><span>Agent</span><select id="n-owner">${state.agents.map((a) => `<option ${n && n.owner === a.id ? 'selected' : ''} value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+      <label class="field grow"><span>路径</span><input id="n-path" class="mono" value="${esc(n ? n.path : '')}" /></label>
     </div>
-    <label class="field"><span>内容</span><textarea id="n-content" rows="14">${esc(n ? n.content : '')}</textarea></label>
-    <label class="field"><span>标签（逗号分隔）</span><input id="n-tags" value="${esc(n ? n.tags : '')}" /></label>`;
-  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveNote()">保存</button><div class="grow"></div>${n ? `<button class="btn danger" onclick="delNote(${n.id})">删除</button>` : ''}`;
+    <label class="field"><span>内容</span><textarea id="n-content" rows="14">${esc(n ? n.content : '')}</textarea></label>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveNote()">保存</button>`;
   openDrawer();
 }
 async function saveNote() {
-  const owner = $('n-owner').value, path = $('n-path').value.trim();
-  const content = $('n-content').value, tags = $('n-tags').value.split(',').map((s) => s.trim()).filter(Boolean);
-  if (!path) return toast('路径必填');
-  try { await api('/api/notes', { method: 'POST', body: JSON.stringify({ owner, path, content, tags }) }); toast('已保存'); closeDrawer(); await refresh(); }
+  try { await api('/api/notes', { method: 'POST', body: JSON.stringify({ owner: $('n-owner').value, path: $('n-path').value.trim(), content: $('n-content').value }) }); toast('已保存'); closeDrawer(); await refresh(); }
   catch (e) { toast('失败：' + e.message); }
 }
 async function delNote(id) {
   if (!confirm('删除这条记忆？')) return;
-  try { await api('/api/notes/' + id, { method: 'DELETE' }); toast('已删除'); closeDrawer(); await refresh(); }
-  catch (e) { toast('失败：' + e.message); }
+  try { await api('/api/notes/' + id, { method: 'DELETE' }); toast('已删除'); await refresh(); } catch (e) { toast('失败：' + e.message); }
 }
 
-/* ---------------- 流程 ---------------- */
+/* ================= 流程 ================= */
 function viewFlows() {
   setSub(`${state.workflows.length} 条`);
-  $('main').innerHTML = `
-    <div class="row" style="margin-bottom:14px"><button class="btn" onclick="openFlowNew()">新建流程</button></div>
-    ${state.workflows.map((w) => `
-      <div class="todo">
-        <div>
-          <div class="who"><span class="mono">${esc(w.id)}</span> ${esc(w.name || '')}</div>
-          <div class="what">${w.steps.map((s) => s.type === 'agent_task' ? `${s.agent}` : s.type === 'human_approval' ? '人工审批' : '等待').join(' → ')}</div>
-        </div>
-        <div class="acts">
-          <button class="btn sm" onclick="openFlow('${esc(w.id)}')">编辑</button>
-          <button class="btn sm primary" onclick="runFlow('${esc(w.id)}')">运行</button>
-        </div>
-      </div>`).join('') || `<div class="empty">还没有流程</div>`}`;
+  $('main').innerHTML = `<div class="row" style="margin-bottom:14px"><button class="btn primary" onclick="openFlow()">新建流程</button></div>
+    ${state.workflows.map((w) => `<div class="todo">
+      <div><div class="who"><span class="mono">${esc(w.id)}</span> ${esc(w.name || '')}</div>
+      <div class="what">${w.steps.map((s) => s.type === 'agent_task' ? s.agent : s.type === 'human_approval' ? '人工审批' : '等待').join(' → ')}</div></div>
+      <div class="acts"><button class="btn sm" onclick="openFlow('${esc(w.id)}')">编辑</button><button class="btn sm primary" onclick="runFlow('${esc(w.id)}')">运行</button></div>
+    </div>`).join('') || `<div class="empty">还没有流程</div>`}`;
 }
 function openFlow(id) {
-  const w = state.workflows.find((x) => x.id === id);
-  if (!w) return;
-  selected.workflow = id;
-  $('drawer-title').innerHTML = `流程 <span class="mono">${esc(w.id)}</span>`;
-  $('drawer-body').innerHTML = `<label class="field"><span>定义（JSON）</span><textarea id="f-json" class="code" rows="20">${esc(JSON.stringify(w, null, 2))}</textarea></label>
-    <label class="field"><span>运行输入</span><input id="f-input" placeholder="传给 {{input}} 的内容" /></label>`;
-  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveFlow('${esc(w.id)}')">保存</button>
-    <button class="btn" onclick="runFlow('${esc(w.id)}')">运行</button>
-    <div class="grow"></div><button class="btn danger" onclick="delFlow('${esc(w.id)}')">删除</button>`;
+  const w = id ? state.workflows.find((x) => x.id === id) : null;
+  $('drawer-title').textContent = w ? `流程 ${w.id}` : '新建流程';
+  $('drawer-body').innerHTML = `<label class="field"><span>定义（JSON）</span><textarea id="f-json" class="code" rows="18">${esc(JSON.stringify(w || { id: '', name: '', steps: [] }, null, 2))}</textarea></label>
+    <label class="field"><span>运行输入</span><input id="f-input" /></label>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveFlow()">保存</button><button class="btn" onclick="runFlow('${esc(w ? w.id : '')}')">运行</button><div class="grow"></div>${w ? `<button class="btn danger" onclick="delFlow('${esc(w.id)}')">删除</button>` : ''}`;
   openDrawer();
 }
-function openFlowNew() {
-  selected.workflow = null;
-  $('drawer-title').textContent = '新建流程';
-  $('drawer-body').innerHTML = `<label class="field"><span>定义（JSON）</span><textarea id="f-json" class="code" rows="20">${esc(JSON.stringify({ id: 'my-flow', name: '示例', steps: [{ id: 'plan', type: 'agent_task', agent: 'product-analyst', input: '{{input}}' }] }, null, 2))}</textarea></label>`;
-  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveFlow('new')">保存</button>`;
-  openDrawer();
-}
-async function saveFlow(id) {
+async function saveFlow() {
   let wf; try { wf = JSON.parse($('f-json').value); } catch { return toast('不是合法 JSON'); }
   try { await api('/api/workflows', { method: 'POST', body: JSON.stringify({ workflow: wf }) }); toast('已保存'); closeDrawer(); await refresh(); }
   catch (e) { toast('失败：' + e.message); }
@@ -636,46 +781,24 @@ async function delFlow(id) {
   catch (e) { toast('失败：' + e.message); }
 }
 async function runFlow(id) {
-  const input = ($('f-input')?.value) ?? prompt('运行输入') ?? '';
-  try { const r = await api('/api/workflows/' + encodeURIComponent(id) + '/run', { method: 'POST', body: JSON.stringify({ input }) });
-    toast(`流程 #${r.runId} ${r.status}` + (r.approvalId ? ` · 审批 #${r.approvalId}` : '')); await refresh(); }
+  if (!id) return toast('先保存流程');
+  const input = $('f-input')?.value || '';
+  try { const r = await api('/api/workflows/' + encodeURIComponent(id) + '/run', { method: 'POST', body: JSON.stringify({ input }) }); toast(`流程 #${r.runId} ${r.status}`); await refresh(); }
   catch (e) { toast('失败：' + e.message); }
 }
 
-/* ---------------- 动作 ---------------- */
-async function decide(id, approve) {
-  try { await api(`/api/approvals/${id}/decide`, { method: 'POST', body: JSON.stringify({ approve }) });
-    toast(approve ? '已批准' : '已拒绝'); await refresh(); }
-  catch (e) { toast('操作失败：' + e.message); }
-}
-async function publish(id) {
-  if (!confirm('发布会提交、推送并执行部署脚本，确定？')) return;
-  toast('发布中…');
-  try { const r = await api(`/api/tasks/${id}/publish`, { method: 'POST' });
-    toast(r.message || (r.ok ? '已发布' : '未发布')); await refresh(); }
-  catch (e) { toast('发布失败：' + e.message); }
-}
-async function rerun(id) {
-  if (!confirm('重跑会新建一个任务，继续？')) return;
-  toast('已开始');
-  try { const r = await api(`/api/tasks/${id}/rerun`, { method: 'POST' }); toast('已执行：' + r.status); await refresh(); }
-  catch (e) { toast('失败：' + e.message); }
-}
-
-/* ---------------- 抽屉 ---------------- */
+/* ================= 抽屉 ================= */
 function openDrawer() { $('mask').classList.add('on'); $('drawer').classList.add('on'); }
-function closeDrawer() {
-  $('mask').classList.remove('on'); $('drawer').classList.remove('on');
-  if (page !== 'agents') selected.task = null;
-}
+function closeDrawer() { $('mask').classList.remove('on'); $('drawer').classList.remove('on'); wizard = null; }
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
-/* ---------------- 启动 ---------------- */
+/* ================= 启动 ================= */
 $('token').value = token;
-if (!location.hash) location.hash = '#overview';
+if (!location.hash) location.hash = '#agents';
 window.addEventListener('hashchange', () => { page = location.hash.slice(1); render(); });
 refresh();
 setInterval(refresh, 20000);
 </script>
+
 </body>
 </html>

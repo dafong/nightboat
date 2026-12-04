@@ -56,21 +56,6 @@ export class Registry {
     this.bindings = [...config.bindings].sort((a, b) => b.priority - a.priority);
   }
 
-  /**
-   * shared 模式：按前缀选 Agent，返回去掉前缀后的任务文本。
-   * 匹配不到前缀时用绑定的默认 Agent。
-   */
-  routeText(binding: BindingDef, text: string): { agentId: string; text: string } {
-    if (binding.mode !== 'shared') return { agentId: binding.agentId, text };
-    const trimmed = text.trimStart();
-    for (const route of binding.routes) {
-      if (trimmed.startsWith(route.prefix)) {
-        return { agentId: route.agent, text: trimmed.slice(route.prefix.length).trimStart() };
-      }
-    }
-    return { agentId: binding.agentId, text };
-  }
-
   agents(): AgentDef[] {
     return [...this.agentById.values()];
   }
