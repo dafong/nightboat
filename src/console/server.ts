@@ -21,6 +21,8 @@ export interface ConsoleDeps {
   registry: Registry;
   runtime: Runtime;
   token: string;
+  /** 任务状态变化后刷新它在飞书里的卡片 */
+  onTaskChanged?: (taskId: number) => Promise<void>;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -100,7 +102,7 @@ function importModels(
 }
 
 export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') {
-  const { store, registry, runtime, token, log } = deps;
+  const { store, registry, runtime, token, log, onTaskChanged } = deps;
 
   /** 改配置 → 落盘 → 从盘重载（保证内存/文件一致） */
   const persist = () => {
@@ -455,6 +457,16 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           return;
         }
         await onApprovalDecided({ store, runtime, registry, log }, id, approve).catch(() => {});
+
+        // 发布类审批：批准后在服务端直接发布
+        const approval = result.approval;
+        if (approve && approval?.capability === 'deploy' && approval.task_id) {
+          const task = await store.getTask(approval.task_id);
+          if (task) {
+            await publishTask(deps, task).catch(() => {});
+            await deps.onTaskChanged?.(task.id).catch(() => {});
+          }
+        }
         json(res, 200, { ok: true, approval: result.approval });
         return;
       }
@@ -495,6 +507,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           return;
         }
         const result = await publishTask(deps, task);
+        await onTaskChanged?.(task.id).catch(() => {});
         json(res, 200, result);
         return;
       }

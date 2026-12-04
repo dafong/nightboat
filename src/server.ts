@@ -131,7 +131,25 @@ async function main(): Promise<void> {
   const consolePort = Number(process.env.CONSOLE_PORT ?? 0);
   const consoleToken = process.env.CONSOLE_TOKEN ?? '';
   const consoleHandle =
-    consolePort > 0 ? startConsole({ store, registry, runtime, token: consoleToken, log }, consolePort) : null;
+    consolePort > 0
+      ? startConsole(
+          {
+            store,
+            registry,
+            runtime,
+            token: consoleToken,
+            log,
+            onTaskChanged: async (taskId: number) => {
+              const task = await store.getTask(taskId);
+              if (!task) return;
+              const appId = (task.channel_key ?? '').split(':')[0] ?? '';
+              const gateway = gatewayByApp.get(appId);
+              if (gateway) await gateway.refreshTaskCard(task);
+            },
+          },
+          consolePort,
+        )
+      : null;
 
   log('info', 'nightboat 启动', {
     apps: appIds.length,

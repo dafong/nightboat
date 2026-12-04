@@ -71,6 +71,8 @@ function extractText(message: {
 
 export interface GatewayHandle {
   stop: () => void;
+  /** 按任务最新状态刷新它那张卡片（供控制台等外部改动后调用） */
+  refreshTaskCard: (task: TaskRow) => Promise<void>;
   onApprovalNeeded: (approval: {
     id: number;
     agent_id: string;
@@ -138,11 +140,14 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
         sourceKey: input.messageId,
         onTask: (task: TaskRow) => {
           view.taskId = task.id;
-          if (cardId) cardByTask.set(task.id, cardId);
+          if (cardId) {
+            cardByTask.set(task.id, cardId);
+            void deps.store.updateTask(task.id, { card_message_id: cardId }).catch(() => {});
+          }
         },
       });
 
-      view.status = outcome.status === 'answered' ? 'answered' : outcome.status;
+      view.status = outcome.status;
       view.text = outcome.text;
       view.model = outcome.modelUsed;
 
@@ -212,6 +217,23 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     });
   };
 
+  const refreshTaskCard = async (task: TaskRow): Promise<void> => {
+    const cardId = task.card_message_id ?? cardByTask.get(task.id);
+    if (!cardId) return;
+    const agent = deps.registry.agent(task.agent_id);
+    const view: CardTaskView = {
+      taskId: task.id,
+      agentId: task.agent_id,
+      agentName: agent?.name ?? task.agent_id,
+      input: task.input,
+      status: (task.status as CardTaskView['status']) ?? 'answered',
+      text: task.summary ?? undefined,
+      model: task.model_used ?? undefined,
+      error: task.error ?? undefined,
+    };
+    await client.patchCard(cardId, taskCard(view)).catch(() => {});
+  };
+
   /** 审批卡片点击 */
   const onCardAction = async (data: {
     action?: { value?: { type?: string; id?: number; decision?: string } };
@@ -238,6 +260,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
           { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
           task,
         );
+        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
         if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
         return { toast: { type: result.ok ? 'success' : 'error', content: result.message.slice(0, 40) } };
       }
@@ -245,6 +268,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       if (value.action === 'discard') {
         if (task.workspace) await rm(task.workspace, { recursive: true, force: true }).catch(() => {});
         await deps.store.updateTask(task.id, { status: 'rejected', error: '已丢弃' });
+        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
         if (chatId) await client.sendText(chatId, `已丢弃任务 #${task.id} 的改动`).catch(() => {});
         return { toast: { type: 'success', content: '已丢弃' } };
       }
@@ -300,6 +324,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       const task = await deps.store.getTask(approval.task_id);
       if (task) {
         const result = await publishTask({ store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log }, task);
+        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
         const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
         if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
       }
@@ -357,5 +382,6 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       wsClient.close({ force: true });
     },
     onApprovalNeeded,
+    refreshTaskCard,
   };
 }

@@ -16,6 +16,7 @@ create table if not exists tasks (
   workspace text,
   session_id text,
   model_used text,
+  card_message_id text,
   summary text,
   diff text,
   error text,
@@ -150,6 +151,7 @@ export interface TaskRow {
   workspace: string | null;
   session_id: string | null;
   model_used: string | null;
+  card_message_id: string | null;
   summary: string | null;
   diff: string | null;
   error: string | null;
@@ -168,7 +170,7 @@ export interface Store {
     workspace?: string | null;
     model?: string | null;
   }): Promise<TaskRow>;
-  updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace'>>): Promise<void>;
+  updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace' | 'card_message_id'>>): Promise<void>;
   getTask(id: number): Promise<TaskRow | null>;
   findBySource(channel: string, channelKey: string, sourceKey: string): Promise<TaskRow | null>;
   /** 重启后把 running 放回队列 */
@@ -219,6 +221,12 @@ export function openStore(file: string): Store {
     db,
     async init() {
       await db.executeMultiple(SCHEMA);
+      // 老库补列
+      const cols = await db.execute("select name from pragma_table_info('tasks')");
+      const names = new Set(cols.rows.map((r) => String(r.name)));
+      if (!names.has('card_message_id')) {
+        await db.execute('alter table tasks add column card_message_id text');
+      }
     },
     async createTask(input) {
       const res = await db.execute({
