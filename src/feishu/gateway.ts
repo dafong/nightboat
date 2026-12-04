@@ -256,13 +256,22 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
           agent,
         );
         if (approval) return { toast: { type: 'info', content: `已发起发布审批 #${approval.id}，请先批准` } };
-        const result = await publishTask(
-          { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
-          task,
-        );
-        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
-        if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
-        return { toast: { type: result.ok ? 'success' : 'error', content: result.message.slice(0, 40) } };
+
+        // 发布耗时长，先回执，后台执行
+        void (async () => {
+          try {
+            const result = await publishTask(
+              { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
+              task,
+            );
+            await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
+            if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
+          } catch (err) {
+            deps.log('error', '卡片发布失败', { taskId: task.id, error: String(err) });
+            if (chatId) await client.sendText(chatId, `【发布】失败：${String(err).slice(0, 200)}`).catch(() => {});
+          }
+        })();
+        return { toast: { type: 'info', content: '发布已开始，完成后会回消息' } };
       }
 
       if (value.action === 'discard') {
@@ -299,56 +308,47 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     if (!result.ok) return { toast: { type: 'warning', content: result.reason ?? '处理失败' } };
 
     const approval = result.approval;
-    if (approval?.card_message_id) {
-      const task = approval.task_id ? await deps.store.getTask(approval.task_id) : null;
-      await client
-        .patchCard(
-          approval.card_message_id,
-          approvalCard({
-            approvalId: approval.id,
-            agentName: deps.registry.agent(approval.agent_id)?.name ?? approval.agent_id,
-            capability: approval.capability,
-            scope: approval.scope,
-            subject: approval.subject,
-            taskInput: task?.input,
-            status: approval.status === 'approved' ? 'approved' : 'denied',
-          }),
-        )
-        .catch(() => {});
-    }
+    const approved = value.decision === 'approve';
 
-    await deps.onApprovalDecided?.(value.id, value.decision === 'approve').catch(() => {});
+    // 慢操作放后台：工作流推进、发布、卡片刷新
+    void (async () => {
+      try {
+        await deps.onApprovalDecided?.(value.id!, approved).catch(() => {});
 
-    // 发布类审批通过后直接执行发布
-    if (approval?.status === 'approved' && approval.capability === 'deploy' && approval.task_id) {
-      const task = await deps.store.getTask(approval.task_id);
-      if (task) {
-        const result = await publishTask({ store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log }, task);
-        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
-        const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
-        if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
-      }
-    }
-
-    if (approval?.status === 'approved' && approval.task_id) {
-      const task = await deps.store.getTask(approval.task_id);
-      if (task) {
-        const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
-        void (async () => {
-          try {
-            const outcome = await deps.runtime.run({
-              agentId: task.agent_id,
-              prompt: task.input,
-              channel: task.channel,
-              channelKey: task.channel_key ?? '',
-            });
-            if (chatId) await client.sendText(chatId, `【${task.agent_id}】${outcome.text.slice(0, 1500)}`);
-          } catch (err) {
-            deps.log('error', '审批后执行失败', { error: String(err) });
+        if (approval?.status === 'approved' && approval.capability === 'deploy' && approval.task_id) {
+          const task = await deps.store.getTask(approval.task_id);
+          if (task) {
+            const publishResult = await publishTask(
+              { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
+              task,
+            );
+            await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
+            const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
+            if (chatId) await client.sendText(chatId, `【发布】${publishResult.message}`).catch(() => {});
           }
-        })();
+        }
+
+        if (approval?.card_message_id) {
+          const task = approval.task_id ? await deps.store.getTask(approval.task_id) : null;
+          await client
+            .patchCard(
+              approval.card_message_id,
+              approvalCard({
+                approvalId: approval.id,
+                agentName: deps.registry.agent(approval.agent_id)?.name ?? approval.agent_id,
+                capability: approval.capability,
+                scope: approval.scope,
+                subject: approval.subject,
+                taskInput: task?.input,
+                status: approval.status === 'approved' ? 'approved' : 'denied',
+              }),
+            )
+            .catch(() => {});
+        }
+      } catch (err) {
+        deps.log('error', '审批后续处理失败', { approvalId: value.id, error: String(err) });
       }
-    }
+    })();
 
     return { toast: { type: 'success', content: approval?.status === 'approved' ? '已批准' : '已拒绝' } };
   };
