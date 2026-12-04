@@ -1,10 +1,14 @@
 #!/bin/bash
-# 拉代码 → 构建 → 重启。config/.env 是运行时数据，拉取前后保留
+# 更新：拉最新代码（强制对齐 origin）→ 恢复运行时配置 → 构建 → 重启
 set -e
 cd "$HOME/Document/nightboat"
-rm -rf /tmp/nb-config-keep && cp -a config /tmp/nb-config-keep
-git pull --ff-only
-rm -rf config && cp -a /tmp/nb-config-keep config
+rm -rf /tmp/nb-config-keep
+mv config /tmp/nb-config-keep
+cp .env /tmp/nb-env-keep 2>/dev/null || true
+git fetch origin -q
+git reset --hard origin/master -q
+rm -rf config && mv /tmp/nb-config-keep config
+[ -f /tmp/nb-env-keep ] && cp /tmp/nb-env-keep .env
 export PATH="$HOME/Document/nightboat/.runtime/node/bin:$PATH"
 npm install --no-audit --no-fund >/dev/null
 npm run build >/dev/null
