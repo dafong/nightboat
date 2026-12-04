@@ -598,7 +598,7 @@ function viewCapabilities() {
     ${state.capabilities.map((c) => `<tr>
       <td><div class="cell-main mono">${esc(c.id)}</div><div class="cell-sub">${esc(c.name)}</div></td>
       <td>${esc(c.desc)}</td>
-      <td class="mono muted hide-sm">${esc(c.params)}</td>
+      <td class="mono muted hide-sm">${Object.entries(c.params || {}).map(([k, v]) => v.required ? `${k}*` : k).join(' · ') || '—'}</td>
       <td class="right">${c.usedBy}</td>
     </tr>`).join('')}
   </tbody></table></div>
