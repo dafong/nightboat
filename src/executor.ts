@@ -24,6 +24,8 @@ export interface RunInput {
   timeoutMs?: number;
   onLog?: (line: string) => void;
   onSession?: (sessionId: string) => void;
+  /** 额外环境变量（如 NIGHTBOAT_DEPTH） */
+  extraEnv?: Record<string, string>;
 }
 
 export interface RunResult {
@@ -84,6 +86,7 @@ export function runAgentTask(cfg: ExecutorConfig, input: RunInput): Promise<RunR
         DEEPSEEK_API_KEY: cfg.apiKey,
         DEEPSEEK_BASE_URL: cfg.baseUrl,
         DSH_MODEL: input.model,
+        ...(input.extraEnv ?? {}),
         NO_COLOR: '1',
         FORCE_COLOR: '0',
       },

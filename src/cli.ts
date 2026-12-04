@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Nightboat CLI（M0）：
- *   nb agents                     列出 Agent 与能力
- *   nb route <cap> [--repo x]     按能力找人
- *   nb run --agent <id> "任务"     跑一个任务（走 dsh）
- *   nb notes [关键词]              查记忆
+ * Nightboat CLI
+ *   nb agents                              列出 Agent 与能力
+ *   nb discover --capability <cap> [--repo] 按能力找人
+ *   nb run --agent <id> "任务"              执行一个任务
+ *   nb ask --question "…" [--agent|--capability]  向别的 Agent 求助
+ *   nb notes [关键词]                       查记忆
  */
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -12,6 +13,7 @@ import { loadConfig } from './config.js';
 import { Registry } from './registry.js';
 import { openStore } from './store.js';
 import { Runtime } from './runtime.js';
+import { askAgent, MAX_DEPTH } from './messaging.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -27,8 +29,7 @@ function repoSources(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('NIGHTBOAT_REPO_') || !value) continue;
-    const name = key.slice('NIGHTBOAT_REPO_'.length).toLowerCase().replace(/_/g, '-');
-    out[name] = value;
+    out[key.slice('NIGHTBOAT_REPO_'.length).toLowerCase().replace(/_/g, '-')] = value;
   }
   return out;
 }
@@ -54,54 +55,72 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Record<string
   return { positional, flags };
 }
 
+async function context() {
+  const config = loadConfig();
+  const registry = new Registry(config);
+  const dataDir = env('NIGHTBOAT_DATA', '.data');
+  await mkdir(dataDir, { recursive: true });
+  const store = openStore(join(dataDir, 'nightboat.db'));
+  await store.init();
+  const runtime = new Runtime({
+    config,
+    registry,
+    store,
+    repoSources: repoSources(),
+    workspaceRoot: join(dataDir, 'tasks'),
+    executor: {
+      bin: env('DSH_BIN', '/opt/echo-agent/dsh/node_modules/.bin/dsh'),
+      home: env('DSH_HOME_DIR', '/opt/echo-agent/dsh-home'),
+      apiKey: env('AGENT_API_KEY'),
+      baseUrl: env('AGENT_BASE_URL', 'https://tokenapi.happyelements.net/v1'),
+      defaultTimeoutMs: 20 * 60_000,
+    },
+    log,
+  });
+  return { config, registry, store, runtime };
+}
+
 async function main(): Promise<void> {
   const { positional, flags } = parseArgs(process.argv.slice(2));
   const command = positional[0] ?? 'help';
 
-  const config = loadConfig();
-  const registry = new Registry(config);
-
   if (command === 'help' || command === '--help') {
     console.log(`用法:
-  nb agents                    列出 Agent 与能力
-  nb route <cap> [--repo x]    按能力找人
-  nb run --agent <id> "任务"    执行一个任务
-  nb notes [关键词]             查记忆`);
+  nb agents                              列出 Agent 与能力
+  nb discover --capability <cap> [--repo] 按能力找人
+  nb run --agent <id> "任务"              执行一个任务
+  nb ask --question "…" [--agent|--capability] [--from]  向别的 Agent 求助
+  nb notes [关键词]                       查记忆`);
     return;
   }
 
   if (command === 'agents') {
+    const { registry, config } = await context();
     for (const agent of config.agents) {
-      const caps = registry.capabilitiesOf(agent).join(', ');
-      const repo = agent.capabilities.repo;
-      console.log(`- ${agent.id}（${agent.name}）`);
-      console.log(`  能力: ${caps}`);
-      if (repo) console.log(`  仓库: ${repo.repo} (${repo.mode}${repo.sparse ? `, sparse=${repo.sparse}` : ''})`);
-      console.log(`  模型: default=${agent.models.default} allow=${agent.models.allow.join(',')}`);
+      console.log(`- ${agent.id}（${agent.name}）能力: ${registry.capabilitiesOf(agent).join(', ')}`);
     }
     return;
   }
 
-  if (command === 'route') {
-    const capability = positional[1];
-    if (!capability) throw new Error('用法: nb route <capability> [--repo x] [--write]');
+  if (command === 'discover' || command === 'route') {
+    const { registry } = await context();
+    const capability = flags.capability ?? positional[1];
+    if (!capability) throw new Error('用法: nb discover --capability <cap> [--repo]');
     const found = registry.findAgents({
       capability: capability as never,
       repo: flags.repo,
       requireWrite: flags.write === 'true',
     });
     if (found.length === 0) {
-      console.log('没有 Agent 具备该能力');
+      console.log(`没有 Agent 具备能力 ${capability}${flags.repo ? `（仓库 ${flags.repo}）` : ''}`);
       return;
     }
-    for (const agent of found) console.log(`- ${agent.id}（${agent.name}）`);
+    for (const agent of found) console.log(`${agent.id}\t${agent.name}`);
     return;
   }
 
   if (command === 'notes') {
-    const store = openStore(env('NIGHTBOAT_DB', '.data/nightboat.db'));
-    await mkdir('.data', { recursive: true });
-    await store.init();
+    const { store } = await context();
     const notes = await store.findNotes({ query: positional[1] });
     for (const note of notes) console.log(`- ${note.owner}:${note.path}（tags=${note.tags}）`);
     await store.close();
@@ -112,29 +131,8 @@ async function main(): Promise<void> {
     const agentId = flags.agent;
     const prompt = positional.slice(1).join(' ');
     if (!agentId || !prompt) throw new Error('用法: nb run --agent <id> "任务"');
-
-    await mkdir('.data', { recursive: true });
-    const store = openStore(env('NIGHTBOAT_DB', '.data/nightboat.db'));
-    await store.init();
-    const requeued = await store.requeueInterrupted();
-    if (requeued > 0) log('warn', '上次未跑完的任务已放回队列', { count: requeued });
-
-    const runtime = new Runtime({
-      config,
-      registry,
-      store,
-      repoSources: repoSources(),
-      workspaceRoot: join(process.cwd(), '.data', 'tasks'),
-      executor: {
-        bin: env('DSH_BIN', '/opt/echo-agent/dsh/node_modules/.bin/dsh'),
-        home: env('DSH_HOME_DIR', '/opt/echo-agent/dsh-home'),
-        apiKey: env('AGENT_API_KEY'),
-        baseUrl: env('AGENT_BASE_URL', 'https://tokenapi.happyelements.net/v1'),
-        defaultTimeoutMs: 20 * 60_000,
-      },
-      log,
-    });
-
+    const { store, runtime } = await context();
+    await store.requeueInterrupted();
     const outcome = await runtime.run({
       agentId,
       prompt,
@@ -142,10 +140,32 @@ async function main(): Promise<void> {
       model: flags.model,
       cwdOverride: flags.cwd,
     });
-
     console.log(`\n=== ${outcome.status}（模型 ${outcome.modelUsed}）===\n${outcome.text}`);
     await store.close();
     process.exit(outcome.status === 'failed' ? 1 : 0);
+  }
+
+  if (command === 'ask') {
+    const question = flags.question ?? positional.slice(1).join(' ');
+    if (!question) throw new Error('用法: nb ask --question "…" [--agent|--capability]');
+    const fromAgent = flags.from ?? 'cli';
+    const depth = Number(flags.depth ?? process.env.NIGHTBOAT_DEPTH ?? 0);
+    if (depth >= MAX_DEPTH) {
+      console.error(`求助层级已达上限 ${MAX_DEPTH}`);
+      process.exit(2);
+    }
+    const { store, runtime, registry } = await context();
+    const outcome = await askAgent(
+      { registry, runtime, store, log },
+      { fromAgent, question, toAgent: flags.agent, capability: flags.capability, repo: flags.repo, depth },
+    );
+    await store.close();
+    if (!outcome.ok) {
+      console.error(`求助失败：${outcome.reason ?? '未知原因'}`);
+      process.exit(1);
+    }
+    console.log(outcome.answer);
+    process.exit(0);
   }
 
   throw new Error(`未知命令: ${command}`);

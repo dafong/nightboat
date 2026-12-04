@@ -36,6 +36,20 @@ create table if not exists memory_notes (
   unique(owner_agent, project, path)
 );
 
+create table if not exists messages (
+  id integer primary key autoincrement,
+  from_agent text not null,
+  to_agent text not null,
+  kind text not null default 'ask',
+  correlation_id text not null,
+  depth integer not null default 0,
+  payload text,
+  status text not null default 'pending',
+  reply text,
+  created_at integer not null default (unixepoch()),
+  updated_at integer not null default (unixepoch())
+);
+
 create table if not exists audit_log (
   id integer primary key autoincrement,
   actor_type text not null,
@@ -83,6 +97,8 @@ export interface Store {
   /** 重启后把 running 放回队列 */
   requeueInterrupted(): Promise<number>;
   audit(entry: { actorType: string; actorId: string; action: string; entity?: string; entityId?: string; detail?: unknown }): Promise<void>;
+  createMessage(input: { from: string; to: string; kind: string; correlationId: string; depth: number; payload: unknown }): Promise<void>;
+  finishMessage(correlationId: string, status: string, reply: string): Promise<void>;
   saveNote(input: { owner: string; project?: string; path: string; content: string; tags?: string[] }): Promise<void>;
   findNotes(input: { query?: string; tags?: string[]; limit?: number }): Promise<Array<{ owner: string; path: string; content: string; tags: string }>>;
   close(): Promise<void>;
@@ -144,6 +160,18 @@ export function openStore(file: string): Store {
           entry.entityId ?? null,
           entry.detail === undefined ? null : JSON.stringify(entry.detail),
         ],
+      });
+    },
+    async createMessage(input) {
+      await db.execute({
+        sql: 'insert into messages (from_agent, to_agent, kind, correlation_id, depth, payload) values (?, ?, ?, ?, ?, ?)',
+        args: [input.from, input.to, input.kind, input.correlationId, input.depth, JSON.stringify(input.payload)],
+      });
+    },
+    async finishMessage(correlationId, status, reply) {
+      await db.execute({
+        sql: 'update messages set status = ?, reply = ?, updated_at = unixepoch() where correlation_id = ?',
+        args: [status, reply.slice(0, 4000), correlationId],
       });
     },
     async saveNote(input) {

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AgentDef, PlatformConfig, TaskKind } from './config.js';
 import { parseUseModel, runAgentTask, type ExecutorConfig, type RunResult } from './executor.js';
 import type { Registry } from './registry.js';
@@ -35,6 +36,8 @@ export interface TaskRequest {
   cwdOverride?: string;
   /** 任务建好后立刻回调，便于渠道先发回执卡片 */
   onTask?: (task: TaskRow) => void;
+  /** 求助深度，防止 Agent 之间循环转派 */
+  depth?: number;
 }
 
 export interface TaskOutcome {
@@ -56,8 +59,19 @@ function git(cwd: string, args: string[], timeout = 300_000): Promise<{ code: nu
   });
 }
 
-/** 组装给执行器的提示词：persona + 任务 + 笔记区提示 */
-function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null): string {
+/** 给 Agent 的协作说明：怎么找别的 Agent、怎么求助 */
+function collaborationHint(cliPath: string): string {
+  return [
+    '【协作】遇到超出你能力的事（需要写代码、需要权限、需要别的资料），可以调用平台命令：',
+    `  查看谁有能力：node ${cliPath} discover --capability repo --repo <仓库名>`,
+    `  向对方提问：  node ${cliPath} ask --from <你的 agent id> --capability <能力> --repo <仓库名> --question "..."`,
+    `  也可以点名：  node ${cliPath} ask --from <你的 agent id> --agent <对方 id> --question "..."`,
+    '命令会同步返回对方的结论；不要向自己求助，也不要循环转派超过 3 层。',
+  ].join('\n');
+}
+
+/** 组装给执行器的提示词：persona + 任务 + 笔记区 + 协作 */
+function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, cliPath: string): string {
   const parts: string[] = [];
   if (agent.persona.trim()) parts.push(agent.persona.trim());
   parts.push(prompt);
@@ -67,6 +81,7 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null): 
         '需要反复用的脚本、结论可以写在这里。',
     );
   }
+  if (agent.capabilities.messaging !== undefined) parts.push(collaborationHint(cliPath));
   return parts.join('\n\n---\n\n');
 }
 
@@ -103,6 +118,13 @@ export class Runtime {
     return workdir;
   }
 
+  /** 只读仓库：任务结束把改动丢掉，避免误判成"待确认" */
+  private async discardChanges(cwd: string): Promise<void> {
+    if (!existsSync(join(cwd, '.git'))) return;
+    await git(cwd, ['reset', '--hard', 'HEAD']);
+    await git(cwd, ['clean', '-fdq']);
+  }
+
   private async hasChanges(cwd: string): Promise<boolean> {
     if (!existsSync(join(cwd, '.git'))) return false;
     const status = await git(cwd, ['status', '--porcelain']);
@@ -132,7 +154,9 @@ export class Runtime {
     const notesDir = agent.capabilities.memory ? join(this.deps.workspaceRoot, 'notes', agent.id) : null;
     if (notesDir) await mkdir(notesDir, { recursive: true });
 
-    const prompt = buildPrompt(agent, request.prompt, notesDir);
+    const cliPath = process.env.NIGHTBOAT_CMD ?? fileURLToPath(new URL('./cli.js', import.meta.url));
+    const prompt = buildPrompt(agent, request.prompt, notesDir, cliPath);
+    const depth = request.depth ?? Number(process.env.NIGHTBOAT_DEPTH ?? 0);
     const runOnce = (sessionId: string | null, modelLiteral: string): Promise<RunResult> =>
       runAgentTask(this.deps.executor, {
         cwd,
@@ -142,6 +166,7 @@ export class Runtime {
         addDirs: notesDir ? [notesDir] : [],
         sessionId,
         timeoutMs: agent.policy.taskTimeoutMin * 60_000,
+        extraEnv: { NIGHTBOAT_DEPTH: String(depth), NIGHTBOAT_CMD: `node ${cliPath}` },
         onSession: (id) => {
           void this.deps.store.updateTask(task.id, { session_id: id });
         },
@@ -164,6 +189,10 @@ export class Runtime {
       }
     }
 
+    // 只读能力的仓库不允许产出改动：先还原，再按纯回答处理
+    if (agent.capabilities.repo?.mode === 'read') {
+      await this.discardChanges(cwd);
+    }
     const changes = await this.hasChanges(cwd);
     const status = !result.ok ? 'failed' : changes ? 'awaiting_approval' : 'answered';
 
