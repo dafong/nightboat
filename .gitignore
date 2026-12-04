@@ -3,3 +3,12 @@ dist/
 .data/
 *.log
 .env
+
+# 单机运行时数据
+data/
+logs/
+dsh-home/
+harness/
+mirrors/
+.runtime/
+.env
