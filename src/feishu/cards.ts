@@ -7,7 +7,7 @@ export interface CardTaskView {
   agentName: string;
   agentId: string;
   input: string;
-  status: 'received' | 'running' | 'answered' | 'awaiting_approval' | 'failed';
+  status: 'received' | 'queued' | 'running' | 'answered' | 'awaiting_approval' | 'failed' | 'done' | 'rejected';
   text?: string;
   model?: string;
   error?: string;
@@ -15,10 +15,13 @@ export interface CardTaskView {
 
 const STATUS: Record<CardTaskView['status'], { label: string; color: string; note: string }> = {
   received: { label: '排队中', color: 'blue', note: '已收到，按顺序处理。' },
+  queued: { label: '排队中', color: 'blue', note: '并发已满，等待空出槽位。' },
   running: { label: '执行中', color: 'wathet', note: '正在处理，完成后这条卡片会更新。' },
   answered: { label: '已回答', color: 'grey', note: '' },
   awaiting_approval: { label: '待确认', color: 'orange', note: '有产出需要确认。' },
   failed: { label: '失败', color: 'red', note: '' },
+  done: { label: '已发布', color: 'green', note: '已发布到目标机。' },
+  rejected: { label: '已丢弃', color: 'grey', note: '这次改动已丢弃。' },
 };
 
 function shortInput(text: string, limit = 300): string {
