@@ -3,6 +3,7 @@
  * 一个进程可以同时服务多个飞书应用（不同机器人），每个应用一个长连接。
  */
 import { join } from 'node:path';
+import { readdir, rm } from 'node:fs/promises';
 import { mkdir } from 'node:fs/promises';
 import { loadConfig } from './config.js';
 import { Registry } from './registry.js';
@@ -43,6 +44,21 @@ async function main(): Promise<void> {
   await mkdir(dataDir, { recursive: true });
   const store = openStore(join(dataDir, 'nightboat.db'));
   await store.init();
+
+  // 启动清理：删掉不再需要的工作区（只保留待发布的）
+  {
+    const awaiting = new Set(
+      (await store.listTasks(200))
+        .filter((task) => task.status === 'awaiting_approval')
+        .map((task) => `task-${task.id}`),
+    );
+    const root = join(dataDir, 'tasks');
+    for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory() || !entry.name.startsWith('task-')) continue;
+      if (awaiting.has(entry.name)) continue;
+      await rm(join(root, entry.name), { recursive: true, force: true }).catch(() => {});
+    }
+  }
 
   const requeued = await store.requeueInterrupted();
   if (requeued > 0) log('warn', '上次未跑完的任务已放回队列', { count: requeued });

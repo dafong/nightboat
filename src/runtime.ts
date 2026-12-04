@@ -263,6 +263,11 @@ export class Runtime {
     const changes = await this.hasChanges(cwd);
     const status = !result.ok ? 'failed' : changes ? 'awaiting_approval' : 'answered';
 
+    // 任务结束回收工作区：待发布的保留（publish 要用），其余删除
+    if (status !== 'awaiting_approval' && !request.cwdOverride) {
+      await rm(join(this.deps.workspaceRoot, `task-${task.id}`), { recursive: true, force: true }).catch(() => {});
+    }
+
     await this.deps.store.updateTask(task.id, {
       status,
       summary: result.ok ? result.text : null,
