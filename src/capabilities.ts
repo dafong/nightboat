@@ -5,6 +5,8 @@
 export interface ParamSpec {
   type: 'string' | 'secret' | 'enum' | 'number';
   label: string;
+  /** 长字段：表单里占整行 */
+  wide?: boolean;
   required?: boolean;
   default?: string | number;
   values?: string[];
@@ -23,19 +25,19 @@ export const CAPABILITY_SPECS: Record<string, CapabilitySpec> = {
     name: '仓库',
     desc: '把代码检出到 agent 所在机器，可读可写',
     params: {
-      url: { type: 'string', required: true, label: '仓库地址', placeholder: 'ssh://git@host/path.git 或 https://…' },
+      url: { type: 'string', required: true, wide: true, label: '仓库地址', placeholder: 'ssh://git@host/path.git 或 https://…' },
       mode: { type: 'enum', label: '读写', values: ['read', 'write'], default: 'write' },
       sparse: { type: 'string', label: '稀疏目录', placeholder: '只在只读时使用，如 ReversedGames/.../v0.0.787' },
-      credential: { type: 'secret', label: '凭据环境变量', placeholder: '如 GIT_TOKEN（留空则用机器上的 SSH key）' },
+      credential: { type: 'secret', wide: true, label: '凭据环境变量', placeholder: '如 GIT_TOKEN（留空则用机器上的 SSH key）' },
     },
   },
   deploy: {
     name: '发布',
     desc: '构建、打包，在本机或远端执行部署脚本',
     params: {
-      script: { type: 'string', required: true, label: '部署脚本', placeholder: '/opt/cloth-manager/bin/deploy.sh' },
-      build: { type: 'string', label: '构建命令', placeholder: 'pnpm install --frozen-lockfile && pnpm build' },
-      target: { type: 'string', label: '目标机', placeholder: '留空=本机；远端写 user@host' },
+      script: { type: 'string', required: true, wide: true, label: '部署脚本', placeholder: '/opt/cloth-manager/bin/deploy.sh' },
+      build: { type: 'string', wide: true, label: '构建命令', placeholder: 'pnpm install --frozen-lockfile && pnpm build' },
+      target: { type: 'string', wide: true, label: '目标机', placeholder: '留空=本机；远端写 user@host' },
       uploadDir: { type: 'string', label: '远端上传目录', default: '/tmp' },
     },
   },

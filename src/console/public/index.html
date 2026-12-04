@@ -610,8 +610,8 @@ function capBlock(cap, spec, values) {
       <b style="font-weight:500">${esc(spec.name)}</b><span class="muted mono">${cap}</span>
       <span class="muted" style="font-size:12px">${esc(spec.desc)}</span>
     </label>
-    ${keys.length ? `<div class="cap-params" style="margin-top:8px;display:${on ? 'grid' : 'none'};gap:8px;grid-template-columns:repeat(${Math.min(keys.length, 3)},minmax(0,1fr))">
-      ${keys.map(([key, ps]) => `<div>${paramField(cap, key, ps, v[key])}</div>`).join('')}
+    ${keys.length ? `<div class="cap-params" style="margin-top:8px;display:${on ? 'grid' : 'none'};gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))">
+      ${keys.map(([key, ps]) => `<div style="${ps.wide ? 'grid-column:1 / -1' : ''}">${paramField(cap, key, ps, v[key])}${ps.hint ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(ps.hint)}</div>` : ''}</div>`).join('')}
     </div>` : ''}
   </div>`;
 }
@@ -636,7 +636,7 @@ function openIdentity(id) {
           </select></label>
         <label class="field" style="width:140px"><span>正文上限（字）</span><input id="i-answer-max" type="number" value="${i?.answer?.maxChars ?? 1200}" /></label>
         <label class="field" style="width:160px"><span>转文档阈值（字）</span><input id="i-answer-doc" type="number" value="${i?.answer?.docThreshold ?? 3000}" /></label>
-        <label class="row" style="width:auto;gap:6px;margin-top:18px"><input id="i-answer-evidence" type="checkbox" style="width:auto" ${i?.answer?.evidence ? 'checked' : ''} /><span style="font-size:12px">展示证据</span></label>
+        <label class="row" style="width:auto;gap:6px;align-self:end;padding-bottom:8px"><input id="i-answer-evidence" type="checkbox" style="width:auto" ${i?.answer?.evidence ? 'checked' : ''} /><span style="font-size:12px;white-space:nowrap">展示证据</span></label>
       </div>
     </div>
     <div>
