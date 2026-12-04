@@ -3,7 +3,7 @@
  * M0 只有"回答 / 有改动"两种结局，审批与发布在后面阶段接。
  */
 import { spawn } from 'node:child_process';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +81,15 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
         '需要反复用的脚本、结论可以写在这里。',
     );
   }
+  if (agent.capabilities.memory !== undefined && notesDir) {
+    parts.push(
+      [
+        '【记忆】笔记区里写过的文件会被平台自动索引。要找回以前写过的东西：',
+        `  node ${cliPath} recall "关键词"`,
+        '需要长期保留的结论/脚本，直接写到笔记区即可，不用额外登记。',
+      ].join('\n'),
+    );
+  }
   if (agent.capabilities.messaging !== undefined) parts.push(collaborationHint(cliPath));
   return parts.join('\n\n---\n\n');
 }
@@ -116,6 +125,28 @@ export class Runtime {
       await git(workdir, ['checkout', '-q']);
     }
     return workdir;
+  }
+
+  /** 把笔记目录里的文本文件索引进 DB，供 recall 检索 */
+  private async indexNotes(agent: AgentDef, notesDir: string): Promise<number> {
+    let indexed = 0;
+    try {
+      const entries = await readdir(notesDir, { recursive: true, withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const full = join(entry.parentPath ?? notesDir, entry.name);
+        const info = await stat(full);
+        if (info.size === 0 || info.size > 200_000) continue;
+        const content = await readFile(full, 'utf8').catch(() => null);
+        if (content === null || content.includes('\u0000')) continue; // 跳过二进制
+        const relative = full.slice(notesDir.length + 1);
+        await this.deps.store.saveNote({ owner: agent.id, path: relative, content });
+        indexed += 1;
+      }
+    } catch (err) {
+      this.deps.log('warn', '笔记索引失败', { agent: agent.id, error: String(err) });
+    }
+    return indexed;
   }
 
   /** 只读仓库：任务结束把改动丢掉，避免误判成"待确认" */
@@ -193,6 +224,11 @@ export class Runtime {
     if (agent.capabilities.repo?.mode === 'read') {
       await this.discardChanges(cwd);
     }
+    if (notesDir) {
+      const indexed = await this.indexNotes(agent, notesDir);
+      if (indexed > 0) this.deps.log('info', '笔记已索引', { agent: agent.id, files: indexed });
+    }
+
     const changes = await this.hasChanges(cwd);
     const status = !result.ok ? 'failed' : changes ? 'awaiting_approval' : 'answered';
 

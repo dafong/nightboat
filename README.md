@@ -22,6 +22,9 @@ node dist/src/cli.js route deploy
 # 按能力找人
 node dist/src/cli.js discover --capability repo --repo merge-reverse
 
+# 检索记忆（笔记区文件会被自动索引）
+node dist/src/cli.js recall "外套"
+
 # 向别的 Agent 求助（同步返回对方结论）
 node dist/src/cli.js ask --from dev-assistant --agent product-analyst --question "coat_task 是干什么的"
 
@@ -121,6 +124,6 @@ ssh ubuntu@10.130.86.57 'sudo bash /opt/nightboat/current/deploy/deploy.sh /tmp/
 | M0 ✅ | 配置 / 注册表 / 执行器 / 任务存储 / CLI |
 | M1 ✅ | 飞书适配器 + 渠道绑定生效（Friday 已在分析群上线） |
 | M2 ✅ | Agent 互通：能力路由 + `nb ask` + 深度上限防循环 |
-| M3 | 记忆：note 检索 + 跨任务复用（目录已就绪） |
+| M3 ✅ | 记忆：笔记区自动索引 + `nb recall` 检索 + 跨任务复用 |
 | M4 | 审批：抽象 + 飞书卡片模板 + 限时授权 |
 | M5 | 工作流：定义 + 人工节点 + 超时 |

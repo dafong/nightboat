@@ -100,7 +100,7 @@ export interface Store {
   createMessage(input: { from: string; to: string; kind: string; correlationId: string; depth: number; payload: unknown }): Promise<void>;
   finishMessage(correlationId: string, status: string, reply: string): Promise<void>;
   saveNote(input: { owner: string; project?: string; path: string; content: string; tags?: string[] }): Promise<void>;
-  findNotes(input: { query?: string; tags?: string[]; limit?: number }): Promise<Array<{ owner: string; path: string; content: string; tags: string }>>;
+  findNotes(input: { query?: string; tags?: string[]; owner?: string; limit?: number }): Promise<Array<{ owner: string; path: string; content: string; tags: string }>>;
   close(): Promise<void>;
 }
 
@@ -184,6 +184,10 @@ export function openStore(file: string): Store {
     async findNotes(input) {
       const clauses: string[] = [];
       const args: string[] = [];
+      if (input.owner) {
+        clauses.push('owner_agent = ?');
+        args.push(input.owner);
+      }
       if (input.query) {
         clauses.push('(path like ? or content like ?)');
         args.push(`%${input.query}%`, `%${input.query}%`);

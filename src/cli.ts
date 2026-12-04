@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   nb discover --capability <cap> [--repo] 按能力找人
   nb run --agent <id> "任务"              执行一个任务
   nb ask --question "…" [--agent|--capability] [--from]  向别的 Agent 求助
-  nb notes [关键词]                       查记忆`);
+  nb recall "关键词" [--owner] [--tags]   检索记忆（笔记区自动索引）`);
     return;
   }
 
@@ -119,10 +119,25 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (command === 'notes') {
+  if (command === 'notes' || command === 'recall') {
     const { store } = await context();
-    const notes = await store.findNotes({ query: positional[1] });
-    for (const note of notes) console.log(`- ${note.owner}:${note.path}（tags=${note.tags}）`);
+    const query = flags.query ?? positional.slice(1).join(' ') ?? '';
+    const notes = await store.findNotes({
+      query: query || undefined,
+      tags: flags.tags ? flags.tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined,
+      owner: flags.owner,
+      limit: Number(flags.limit ?? 10),
+    });
+    if (notes.length === 0) {
+      console.log('没有找到相关记忆');
+      await store.close();
+      return;
+    }
+    for (const note of notes) {
+      console.log(`## ${note.owner}:${note.path}（tags=${note.tags || '-'}）`);
+      console.log(note.content.slice(0, 600));
+      console.log();
+    }
     await store.close();
     return;
   }
