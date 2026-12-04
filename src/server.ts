@@ -87,7 +87,7 @@ async function main(): Promise<void> {
         .map((binding) => binding.channelKey.appId as string),
     ),
   ];
-  if (appIds.length === 0) throw new Error('bindings.yaml 里没有飞书应用');
+  if (appIds.length === 0) log('warn', '没有飞书渠道绑定，只启动管理界面与 CLI');
 
   const workflowDeps = { store, runtime, registry, log };
 
