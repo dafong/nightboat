@@ -75,6 +75,7 @@
   .tnum { font-variant-numeric: tabular-nums; }
   .col { display: grid; gap: 4px; }
   .row { display: flex; align-items: center; gap: 10px; }
+  .row > * { min-width: 0; }
   .grow { flex: 1; }
   .hidden { display: none !important; }
   h2.sec { font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--ink-3); margin: 26px 0 10px; text-transform: none; }
@@ -105,7 +106,8 @@
   input:focus, select:focus, textarea:focus { outline: none; border-color: #9aa79c; box-shadow: 0 0 0 3px #eef1ec; }
   textarea { resize: vertical; min-height: 120px; line-height: 1.65; }
   textarea.code { font-family: var(--mono); font-size: 12px; }
-  label.field { display: grid; gap: 5px; }
+  label.field { display: grid; gap: 5px; min-width: 0; }
+  label.field > input, label.field > select, label.field > textarea { min-width: 0; }
   label.field > span { font-size: 12px; color: var(--ink-3); }
 
   /* 状态：点 + 文字，不滥用胶囊 */
@@ -143,7 +145,7 @@
   .drawer:not(.on) { visibility: hidden; }
   .drawer header { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); position: static; background: none; }
   .drawer header h3 { margin: 0; font-size: 14px; font-weight: 600; }
-  .drawer .content { padding: 18px 20px; overflow: auto; display: grid; gap: 16px; align-content: start; }
+  .drawer .content { padding: 18px 20px; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
   .drawer .foot { margin-top: auto; padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; background: #fbfcfa; }
 
   pre.block { margin: 0; padding: 12px 14px; background: #f7f8f5; border: 1px solid var(--line-soft); border-radius: var(--r); font: 12px/1.65 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
@@ -642,7 +644,7 @@ function viewModels() {
         <td class="mono muted hide-sm">${esc(p.baseURL)}</td>
         <td class="mono hide-sm">${esc(p.apiKeyEnv)}</td>
         <td class="right">
-          <button class="btn sm" onclick="discover('${esc(p.id)}')">拉取模型</button>
+          <button class="btn sm" onclick="discover('${esc(p.id)}')">重新拉取</button>
           <button class="btn sm" onclick="openProvider('${esc(p.id)}')">编辑</button>
           <button class="btn sm danger" onclick="removeProvider('${esc(p.id)}')">删除</button>
         </td></tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有接入点</div></td></tr>`}
@@ -650,9 +652,10 @@ function viewModels() {
 
     <div class="row" style="margin:26px 0 10px">
       <h2 class="sec" style="margin:0">模型</h2><div class="grow"></div>
-      <button class="btn" onclick="openModel()">新增模型</button>
+      <input id="m-q" placeholder="搜索模型" style="max-width:220px" oninput="filterModels()" />
+      <button class="btn" onclick="openModel()">手动新增</button>
     </div>
-    <div class="table-wrap"><table>
+    <div id="models-table" class="table-wrap"><table>
       <thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>
       ${state.models.map((m) => `<tr>
         <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
@@ -662,6 +665,19 @@ function viewModels() {
         <td class="right"><button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button></td>
       </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有模型</div></td></tr>`}
     </tbody></table></div>`;
+}
+
+function filterModels() {
+  const q = ($('m-q')?.value || '').trim().toLowerCase();
+  const list = q ? state.models.filter((m) => (m.id + m.model + (m.displayName || '')).toLowerCase().includes(q)) : state.models;
+  const rows = list.map((m) => `<tr>
+    <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
+    <td>${esc(providerName(m.provider))}</td>
+    <td class="mono muted hide-sm">${esc(m.model)}</td>
+    <td class="mono hide-sm">${m.context ? Math.round(m.context / 1024) + 'k' : '—'}</td>
+    <td class="right"><button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button></td>
+  </tr>`).join('');
+  $('models-table').innerHTML = `<table><thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>${rows || `<tr><td colspan="5"><div class="empty">没有匹配的模型</div></td></tr>`}</tbody></table>`;
 }
 
 function openProvider(id) {
@@ -694,8 +710,11 @@ async function saveProvider(origId) {
   };
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) return toast('id 不合法');
   if (!provider.name || !provider.baseURL || !provider.apiKeyEnv) return toast('名称、baseURL、密钥变量都要填');
-  try { await api('/api/providers', { method: 'POST', body: JSON.stringify({ provider }) }); toast('已保存'); closeDrawer(); await refresh(); }
-  catch (e) { toast('保存失败：' + e.message); }
+  try {
+    const r = await api('/api/providers', { method: 'POST', body: JSON.stringify({ provider }) });
+    toast(r.error ? `已保存，但拉取失败：${r.error}` : `已保存，自动导入 ${r.added} 个模型`);
+    closeDrawer(); await refresh();
+  } catch (e) { toast('保存失败：' + e.message); }
 }
 async function removeProvider(id) {
   if (!confirm(`删除接入点 ${id}？`)) return;
@@ -707,27 +726,9 @@ async function discover(id) {
   toast('拉取中…');
   try {
     const r = await api(`/api/providers/${encodeURIComponent(id)}/discover`, { method: 'POST' });
-    openDiscover(id, r.models || []);
+    toast(`新增 ${r.added} 个模型（共 ${(r.models || []).length} 个）`);
+    await refresh();
   } catch (e) { toast('拉取失败：' + e.message); }
-}
-function openDiscover(providerId, ids) {
-  const known = new Set(state.models.filter((m) => m.provider === providerId).map((m) => m.model));
-  $('drawer-title').textContent = `接入点 ${providerId} 支持的模型（${ids.length}）`;
-  $('drawer-body').innerHTML = ids.length ? `<div class="table-wrap"><table>
-    <thead><tr><th>模型</th><th class="right">操作</th></tr></thead><tbody>
-    ${ids.map((mid) => `<tr><td class="mono">${esc(mid)}</td>
-      <td class="right">${known.has(mid) ? '<span class="muted">已添加</span>' : `<button class="btn sm" onclick="addDiscovered('${esc(providerId)}','${esc(mid)}')">添加</button>`}</td></tr>`).join('')}
-    </tbody></table></div>` : `<div class="empty">这个接入点没有返回模型列表</div>`;
-  $('drawer-foot').innerHTML = '';
-  openDrawer();
-}
-async function addDiscovered(providerId, modelLiteral) {
-  const id = modelLiteral.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'model';
-  try {
-    await api('/api/models', { method: 'POST', body: JSON.stringify({ model: { id, provider: providerId, model: modelLiteral, displayName: modelLiteral.split('/').pop(), tiers: [] } }) });
-    toast('已添加 ' + id); await refresh();
-    openDiscover(providerId, (await api(`/api/providers/${encodeURIComponent(providerId)}/discover`, { method: 'POST' })).models || []);
-  } catch (e) { toast('添加失败：' + e.message); }
 }
 function openModel() {
   $('drawer-title').textContent = '新增模型';

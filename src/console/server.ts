@@ -60,6 +60,54 @@ export const CAPABILITIES: Record<string, { name: string; desc: string; params: 
   knowledge: { name: '知识', desc: '检索外部知识库', params: '—' },
 };
 
+/** 调用接入点的 /models 拿模型清单 */
+async function discoverModels(provider: {
+  api: string;
+  baseURL: string;
+  apiKeyEnv: string;
+}): Promise<{ ok: boolean; ids?: string[]; error?: string }> {
+  const key = process.env[provider.apiKeyEnv];
+  if (!key) return { ok: false, error: `环境变量 ${provider.apiKeyEnv} 未设置` };
+  const url = `${provider.baseURL.replace(/\/$/, '')}/models`;
+  const headers: Record<string, string> = provider.api === 'anthropic-messages'
+    ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
+    : { authorization: `Bearer ${key}` };
+  try {
+    const resp = await fetch(url, { headers });
+    const body = (await resp.json()) as { data?: Array<{ id?: string }>; error?: { message?: string } };
+    if (!resp.ok) return { ok: false, error: body.error?.message ?? `HTTP ${resp.status}` };
+    const ids = (body.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
+    return { ok: true, ids };
+  } catch (err) {
+    return { ok: false, error: `拉取失败：${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+/** 把拉到的模型补进 models.yaml（已存在的不动），返回新增数量 */
+function importModels(
+  config: { models: Array<{ id: string; provider: string; model: string; displayName?: string; tiers?: string[]; vision?: boolean }> },
+  providerId: string,
+  ids: string[],
+): number {
+  const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  let added = 0;
+  for (const literal of ids) {
+    if (config.models.some((m) => m.provider === providerId && m.model === literal)) continue;
+    let id = slug(literal) || 'model';
+    if (config.models.some((m) => m.id === id)) id = `${id}-${providerId}`;
+    config.models.push({
+      id,
+      displayName: literal.split('/').pop() ?? literal,
+      provider: providerId,
+      model: literal,
+      tiers: [],
+      vision: false,
+    });
+    added += 1;
+  }
+  return added;
+}
+
 export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') {
   const { store, registry, runtime, token, log } = deps;
 
@@ -231,25 +279,32 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           json(res, 400, { error: 'provider 需要 id 和 apiKeyEnv' });
           return;
         }
-        const list = registry.config.providers;
-        const index = list.findIndex((p) => p.id === def.id);
-        if (index >= 0) list[index] = def as never;
-        else list.push(def as never);
+        const config = registry.config;
+        const index = config.providers.findIndex((p) => p.id === def.id);
+        if (index >= 0) config.providers[index] = def as never;
+        else config.providers.push(def as never);
+
+        // 保存接入点后立即拉一次模型并入库
+        const found = await discoverModels(def as { api: string; baseURL: string; apiKeyEnv: string });
+        const added = found.ok ? importModels(config, String(def.id), found.ids ?? []) : 0;
         persist();
-        json(res, 200, { ok: true });
+        json(res, 200, { ok: true, added, error: found.ok ? undefined : found.error });
         return;
       }
 
       if (req.method === 'DELETE' && parts[1] === 'providers' && parts[2]) {
         const config = registry.config;
-        const used = config.models.filter((m) => m.provider === parts[2]);
+        const own = config.models.filter((m) => m.provider === parts[2]);
+        const ownIds = new Set(own.map((m) => m.id));
+        const used = config.executions.filter((e) => e.models.allow.some((id) => ownIds.has(id)));
         if (used.length > 0) {
-          json(res, 409, { error: `还有 ${used.length} 个模型挂在这个接入点上` });
+          json(res, 409, { error: `它的模型被 ${used.map((e) => e.id).join('、')} 使用，先改执行模式` });
           return;
         }
         config.providers = config.providers.filter((p) => p.id !== parts[2]);
+        config.models = config.models.filter((m) => m.provider !== parts[2]);
         persist();
-        json(res, 200, { ok: true });
+        json(res, 200, { ok: true, removedModels: own.length });
         return;
       }
 
@@ -260,27 +315,14 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           json(res, 404, { error: '接入点不存在' });
           return;
         }
-        const key = process.env[provider.apiKeyEnv];
-        if (!key) {
-          json(res, 400, { error: `环境变量 ${provider.apiKeyEnv} 未设置` });
+        const found = await discoverModels(provider);
+        if (!found.ok) {
+          json(res, 502, { error: found.error });
           return;
         }
-        const url = `${provider.baseURL.replace(/\/$/, '')}/models`;
-        const headers: Record<string, string> = provider.api === 'anthropic-messages'
-          ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-          : { authorization: `Bearer ${key}` };
-        try {
-          const resp = await fetch(url, { headers });
-          const body = (await resp.json()) as { data?: Array<{ id?: string }>; error?: { message?: string } };
-          if (!resp.ok) {
-            json(res, 502, { error: body.error?.message ?? `HTTP ${resp.status}` });
-            return;
-          }
-          const ids = (body.data ?? []).map((m) => m.id).filter((id): id is string => Boolean(id));
-          json(res, 200, { ok: true, models: ids });
-        } catch (err) {
-          json(res, 502, { error: `拉取失败：${err instanceof Error ? err.message : String(err)}` });
-        }
+        const added = importModels(registry.config, provider.id, found.ids ?? []);
+        persist();
+        json(res, 200, { ok: true, models: found.ids ?? [], added });
         return;
       }
 
