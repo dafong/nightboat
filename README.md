@@ -91,6 +91,19 @@ git push origin master          # 同时推到 GitLab 和 GitHub
 
 GitHub 走 SSH（本机密钥已授权到 `dafong`），内网 GitLab 走 HTTPS。
 
+## 部署（服务器）
+
+```bash
+# 本地打包（排除 node_modules / dist / .data）
+tar czf /tmp/nb.tgz --exclude node_modules --exclude dist --exclude .data .
+
+scp /tmp/nb.tgz ubuntu@10.130.86.57:/tmp/
+ssh ubuntu@10.130.86.57 'sudo bash /opt/nightboat/current/deploy/deploy.sh /tmp/nb.tgz'
+```
+
+> 注意：当前部署方式把源码解到 `releases/<时间戳>`，首次上线时执行过一次手工部署；
+> 之后直接用上面的脚本。systemd 单元见 `deploy/nightboat.service`。
+
 ## 设计文档
 
 见 [docs/platform-draft.md](docs/platform-draft.md)。
