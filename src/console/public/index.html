@@ -190,6 +190,21 @@
   .split .list .item .s { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
   .split .detail { overflow: auto; padding: 22px 26px 60px; }
 
+  /* 模型树 */
+  .tree { border-top: 1px solid var(--line); }
+  .tree-node { border-bottom: 1px solid var(--line-soft); }
+  .tree-row { display: flex; align-items: center; gap: 10px; padding: 11px 4px; font-size: 13px; }
+  .tree-row.provider { cursor: pointer; }
+  .tree-row.provider:hover { background: #fafbf8; }
+  .tree-row.leaf { padding-left: 34px; color: var(--ink-2); border-top: 1px solid var(--line-soft); }
+  .tree-row.leaf:hover { background: #fafbf8; }
+  .tree-row .chev { width: 11px; height: 11px; transition: transform .15s ease; opacity: .65; flex: none; }
+  .tree-row .chev.open { transform: rotate(180deg); }
+  .tree-row .tag-count { font: 11px/1 var(--mono); color: var(--ink-3); border: 1px solid var(--line); border-radius: 10px; padding: 3px 7px; }
+  .tree-actions { display: flex; gap: 6px; opacity: 0; transition: opacity .15s ease; }
+  .tree-row.provider:hover .tree-actions { opacity: 1; }
+  @media (max-width: 900px) { .tree-actions { opacity: 1; } .tree-row .hide-sm { display: none; } }
+
   .tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
   .tabs button { background: none; border: 0; padding: 8px 0; color: var(--ink-3); font-size: 13px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
@@ -330,55 +345,18 @@ const STATUS = {
 };
 const status = (s) => { const [k, label] = STATUS[s] || ['', s || '—']; return `<span class="status ${k}"><i></i>${esc(label)}</span>`; };
 
-const NAV_GROUPS = [
-  { id: 'config', label: '配置', children: [
-    ['capabilities', '能力'], ['identities', '身份'], ['executions', '执行模式'], ['channels', '渠道'],
-  ]},
-  { id: 'models', label: '模型' },
-  { id: 'run', label: '运行', children: [
-    ['tasks', '任务'], ['approvals', '审批'], ['memory', '记忆'], ['flows', '流程'],
-  ]},
-];
-let closedGroups = new Set(JSON.parse(localStorage.getItem('nb_nav_closed') || '[]'));
-function toggleGroup(id) {
-  if (closedGroups.has(id)) closedGroups.delete(id); else closedGroups.add(id);
-  localStorage.setItem('nb_nav_closed', JSON.stringify([...closedGroups]));
-  renderNav();
-}
-function leafButton(id, label, extra = '') {
-  return `<button class="${id === page ? 'on' : ''}" onclick="go('${id}')">
-    <span class="dotmark"><i></i></span><span>${label}</span>${extra}</button>`;
-}
 function renderNav() {
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
-  const providers = state.providers || [];
-  const modelActive = page === 'models';
-  const group = (id, label, childrenHtml, active = false) => `
-    <div class="nav-group ${closedGroups.has(id) ? 'closed' : ''}">
-      <button class="group-head" onclick="toggleGroup('${id}')">
-        <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4l3 3 3-3"/></svg>
-        <span>${label}</span>
-      </button>
-      <div class="nav-children">${childrenHtml}</div>
-    </div>`;
-
-  $('nav').innerHTML = `
-    <button class="${page === 'agents' ? 'on' : ''}" onclick="go('agents')">
-      <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS.agents}"/></svg>
-      <span>Agents</span></button>
-    ${group('config', '配置', NAV_GROUPS[0].children.map(([id, label]) => leafButton(id, label)).join(''))}
-    ${group('models', '模型',
-      leafButton('models', '全部模型', modelActive && !state.modelFilter ? '' : '') +
-      providers.map((p) => `<button class="${modelActive && state.modelFilter === p.id ? 'on' : ''}" onclick="goModels('${esc(p.id)}')">
-        <span class="dotmark"><i></i></span><span>${esc(p.name)}</span>
-        <span class="count">${state.models.filter((m) => m.provider === p.id).length}</span></button>`).join(''),
-      true)}
-    ${group('run', '运行', [
-      leafButton('tasks', '任务'),
-      leafButton('approvals', '审批', pending ? `<span class="count">${pending}</span>` : ''),
-      leafButton('memory', '记忆'), leafButton('flows', '流程'),
-    ].join(''))}
-  `;
+  const items = [
+    ['agents', 'Agents'], ['capabilities', '能力'], ['identities', '身份'], ['models', '模型'],
+    ['executions', '执行模式'], ['channels', '渠道'], ['tasks', '任务'], ['approvals', '审批'],
+    ['memory', '记忆'], ['flows', '流程'],
+  ];
+  $('nav').innerHTML = items.map(([id, label]) => {
+    const n = id === 'approvals' && pending ? `<span class="count">${pending}</span>` : '';
+    const ico = ICONS[id] ? `<svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[id]}"/></svg>` : '';
+    return `<button class="${id === page ? 'on' : ''}" onclick="go('${id}')">${ico}<span>${label}</span>${n}</button>`;
+  }).join('');
 }
 function goModels(providerId) { state.modelFilter = providerId; page = 'models'; location.hash = 'models'; render(); }
 
@@ -684,58 +662,77 @@ async function removeIdentity(id) {
 /* ================= 模型 ================= */
 const providerName = (id) => (state.providers.find((p) => p.id === id) || {}).name || id;
 
-function viewModels() {
-  const filter = state.modelFilter;
-  const shown = filter ? state.models.filter((m) => m.provider === filter) : state.models;
-  const filterName = filter ? (state.providers.find((p) => p.id === filter) || {}).name || filter : null;
-  setSub(filterName ? `${filterName} · ${shown.length} 个模型` : `${state.providers.length} 个接入点 · ${state.models.length} 个模型`);
-  $('main').innerHTML = `
-    <div class="row" style="margin-bottom:10px">
-      <h2 class="sec" style="margin:0">接入点</h2><div class="grow"></div>
-      <button class="btn" onclick="openProvider()">新增接入点</button>
-    </div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>接入点</th><th>类型</th><th class="hide-sm">baseURL</th><th class="hide-sm">密钥变量</th><th class="right">操作</th></tr></thead><tbody>
-      ${state.providers.map((p) => `<tr>
-        <td><div class="cell-main">${esc(p.name)}</div><div class="cell-sub mono">${esc(p.id)}</div></td>
-        <td class="mono">${esc(p.api)}</td>
-        <td class="mono muted hide-sm">${esc(p.baseURL)}</td>
-        <td class="mono hide-sm">${esc(p.apiKeyEnv)}</td>
-        <td class="right">
-          <button class="btn sm" onclick="discover('${esc(p.id)}')">重新拉取</button>
-          <button class="btn sm" onclick="openProvider('${esc(p.id)}')">编辑</button>
-          <button class="btn sm danger" onclick="removeProvider('${esc(p.id)}')">删除</button>
-        </td></tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有接入点</div></td></tr>`}
-    </tbody></table></div>
-
-    <div class="row" style="margin:26px 0 10px">
-      <h2 class="sec" style="margin:0">模型</h2><div class="grow"></div>
-      <input id="m-q" placeholder="搜索模型" style="max-width:220px" oninput="filterModels()" />
-      <button class="btn" onclick="openModel()">手动新增</button>
-    </div>
-    <div id="models-table" class="table-wrap"><table>
-      <thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>
-      ${shown.map((m) => `<tr>
-        <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
-        <td>${esc(providerName(m.provider))}</td>
-        <td class="mono muted hide-sm">${esc(m.model)}</td>
-        <td class="mono hide-sm">${m.context ? Math.round(m.context / 1024) + 'k' : '—'}</td>
-        <td class="right"><button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button></td>
-      </tr>`).join('') || `<tr><td colspan="5"><div class="empty">还没有模型</div></td></tr>`}
-    </tbody></table></div>`;
+let expandedProviders = JSON.parse(localStorage.getItem('nb_providers_open') || 'null'); // null = 全部展开
+function providerOpen(id) { return expandedProviders ? expandedProviders.includes(id) : true; }
+function toggleProvider(id) {
+  if (!expandedProviders) expandedProviders = state.providers.map((p) => p.id);
+  expandedProviders = expandedProviders.includes(id) ? expandedProviders.filter((x) => x !== id) : [...expandedProviders, id];
+  localStorage.setItem('nb_providers_open', JSON.stringify(expandedProviders));
+  viewModels();
 }
 
-function filterModels() {
-  const q = ($('m-q')?.value || '').trim().toLowerCase();
-  const list = q ? state.models.filter((m) => (m.id + m.model + (m.displayName || '')).toLowerCase().includes(q)) : state.models;
-  const rows = list.map((m) => `<tr>
-    <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
-    <td>${esc(providerName(m.provider))}</td>
-    <td class="mono muted hide-sm">${esc(m.model)}</td>
-    <td class="mono hide-sm">${m.context ? Math.round(m.context / 1024) + 'k' : '—'}</td>
-    <td class="right"><button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button></td>
-  </tr>`).join('');
-  $('models-table').innerHTML = `<table><thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>${rows || `<tr><td colspan="5"><div class="empty">没有匹配的模型</div></td></tr>`}</tbody></table>`;
+function viewModels() {
+  setSub(`${state.providers.length} 个接入点 · ${state.models.length} 个模型`);
+  const allOpen = state.providers.every((p) => providerOpen(p.id));
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:14px">
+      <button class="btn primary" onclick="openProvider()">新增接入点</button>
+      <button class="btn" onclick="openModel()">手动新增模型</button>
+      <div class="grow"></div>
+      <input id="m-q" placeholder="搜索模型" style="max-width:240px" oninput="applyModelFilter(this.value)" />
+      <button class="btn ghost" onclick="toggleAllProviders(${allOpen})">${allOpen ? '全部折叠' : '全部展开'}</button>
+    </div>
+    <div class="tree">
+      ${state.providers.map((p) => {
+        const open = providerOpen(p.id);
+        const models = state.models.filter((m) => m.provider === p.id);
+        return `
+        <div class="tree-node">
+          <div class="tree-row provider" onclick="toggleProvider('${esc(p.id)}')">
+            <svg class="chev ${open ? 'open' : ''}" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4l3 3 3-3"/></svg>
+            <b>${esc(p.name)}</b>
+            <span class="mono muted">${esc(p.id)}</span>
+            <span class="muted">${esc(p.api)}</span>
+            <span class="muted mono hide-sm">${esc(p.baseURL)}</span>
+            <span class="grow"></span>
+            <span class="tag-count">${models.length} 个模型</span>
+            <span class="tree-actions" onclick="event.stopPropagation()">
+              <button class="btn sm" onclick="discover('${esc(p.id)}')">重新拉取</button>
+              <button class="btn sm" onclick="openProvider('${esc(p.id)}')">编辑</button>
+              <button class="btn sm danger" onclick="removeProvider('${esc(p.id)}')">删除</button>
+            </span>
+          </div>
+          ${open ? `<div class="tree-children">
+            ${models.map((m) => `<div class="tree-row leaf" data-search="${esc((m.id + ' ' + m.model + ' ' + (m.displayName || '')).toLowerCase())}">
+              <span class="dotmark"><i></i></span>
+              <span class="mono">${esc(m.model)}</span>
+              <span class="muted">${esc(m.id)}</span>
+              ${m.context ? `<span class="muted mono">${Math.round(m.context / 1024)}k</span>` : ''}
+              <span class="grow"></span>
+              <button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button>
+            </div>`).join('') || `<div class="tree-row leaf muted">这个接入点下没有匹配的模型</div>`}
+          </div>` : ''}
+        </div>`;
+      }).join('') || `<div class="empty">还没有接入点，点上面新建</div>`}
+    </div>`;
+}
+function applyModelFilter(value) {
+  const q = String(value || '').trim().toLowerCase();
+  document.querySelectorAll('.tree-node').forEach((node) => {
+    let visible = 0;
+    node.querySelectorAll('.tree-row.leaf[data-search]').forEach((row) => {
+      const hit = !q || row.dataset.search.includes(q);
+      row.style.display = hit ? '' : 'none';
+      if (hit) visible += 1;
+    });
+    node.style.display = !q || visible ? '' : 'none';
+  });
+}
+
+function toggleAllProviders(closeAll) {
+  expandedProviders = closeAll ? [] : null;
+  localStorage.setItem('nb_providers_open', JSON.stringify(expandedProviders));
+  viewModels();
 }
 
 function openProvider(id) {

@@ -17,6 +17,14 @@ cd "$RELEASE"
 npm install --no-audit --no-fund >/dev/null
 npm run build
 
+# 配置是数据：放在 shared/config，首次部署时从发布包播种
+CONFIG_DIR="$APP_DIR/shared/config"
+if [[ ! -d "$CONFIG_DIR" ]]; then
+  mkdir -p "$CONFIG_DIR"
+  cp -a "$RELEASE"/config/. "$CONFIG_DIR"/
+fi
+chown -R cloth:cloth "$CONFIG_DIR"
+
 ln -sfn "$RELEASE" "$APP_DIR/current"
 chown -R cloth:cloth "$APP_DIR/releases" "$APP_DIR"
 
