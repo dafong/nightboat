@@ -17,6 +17,8 @@ create table if not exists tasks (
   session_id text,
   model_used text,
   card_message_id text,
+  sender text,
+  self_token text,
   summary text,
   diff text,
   error text,
@@ -60,6 +62,7 @@ create table if not exists approvals (
   channel text,
   channel_key text,
   card_message_id text,
+  payload text,
   decided_by text,
   decided_at integer,
   expires_at integer,
@@ -128,6 +131,7 @@ export interface ApprovalRow {
   channel: string | null;
   channel_key: string | null;
   card_message_id: string | null;
+  payload: string | null;
   decided_by: string | null;
   expires_at: number | null;
 }
@@ -152,6 +156,8 @@ export interface TaskRow {
   session_id: string | null;
   model_used: string | null;
   card_message_id: string | null;
+  sender: string | null;
+  self_token: string | null;
   summary: string | null;
   diff: string | null;
   error: string | null;
@@ -169,9 +175,13 @@ export interface Store {
     input: string;
     workspace?: string | null;
     model?: string | null;
+    sender?: string | null;
+    selfToken?: string | null;
   }): Promise<TaskRow>;
-  updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace' | 'card_message_id'>>): Promise<void>;
+  updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace' | 'card_message_id' | 'sender' | 'self_token'>>): Promise<void>;
   getTask(id: number): Promise<TaskRow | null>;
+  /** 按自改 token 找任务（Agent 调 /api/self 时用） */
+  findTaskBySelfToken(token: string): Promise<TaskRow | null>;
   /** 某渠道里该 Agent 最近一个待确认的任务 */
   latestAwaitingTask(agentId: string, channelKey: string): Promise<TaskRow | null>;
   findBySource(channel: string, channelKey: string, sourceKey: string): Promise<TaskRow | null>;
@@ -197,6 +207,8 @@ export interface Store {
     channel: string | null;
     channelKey: string | null;
     ttlHours: number;
+    /** 自改类审批携带的改动 JSON */
+    payload?: string | null;
   }): Promise<ApprovalRow>;
   getApproval(id: number): Promise<ApprovalRow | null>;
   setApprovalCard(id: number, cardMessageId: string): Promise<void>;
@@ -229,12 +241,17 @@ export function openStore(file: string): Store {
       if (!names.has('card_message_id')) {
         await db.execute('alter table tasks add column card_message_id text');
       }
+      if (!names.has('sender')) await db.execute('alter table tasks add column sender text');
+      if (!names.has('self_token')) await db.execute('alter table tasks add column self_token text');
+      const approvalCols = await db.execute("select name from pragma_table_info('approvals')");
+      const approvalNames = new Set(approvalCols.rows.map((r) => String(r.name)));
+      if (!approvalNames.has('payload')) await db.execute('alter table approvals add column payload text');
     },
     async createTask(input) {
       const res = await db.execute({
-        sql: `insert into tasks (agent_id, channel, channel_key, source_key, input, workspace, model_used)
-              values (?, ?, ?, ?, ?, ?, ?) returning *`,
-        args: [input.agentId, input.channel, input.channelKey, input.sourceKey ?? null, input.input, input.workspace ?? null, input.model ?? null],
+        sql: `insert into tasks (agent_id, channel, channel_key, source_key, input, workspace, model_used, sender, self_token)
+              values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning *`,
+        args: [input.agentId, input.channel, input.channelKey, input.sourceKey ?? null, input.input, input.workspace ?? null, input.model ?? null, input.sender ?? null, input.selfToken ?? null],
       });
       return res.rows[0] as unknown as TaskRow;
     },
@@ -250,6 +267,11 @@ export function openStore(file: string): Store {
       args.push(id);
       await db.execute({ sql: `update tasks set ${sets.join(', ')} where id = ?`, args });
     },
+    async findTaskBySelfToken(token) {
+      const res = await db.execute({ sql: 'select * from tasks where self_token = ? limit 1', args: [token] });
+      return (res.rows[0] as unknown as TaskRow) ?? null;
+    },
+
     async latestAwaitingTask(agentId, channelKey) {
       const result = await db.execute({
         sql: "select * from tasks where agent_id = ? and channel_key = ? and status = 'awaiting_approval' order by id desc limit 1",
@@ -348,8 +370,8 @@ export function openStore(file: string): Store {
     },
     async createApproval(input) {
       const res = await db.execute({
-        sql: `insert into approvals (task_id, agent_id, capability, scope, subject, approvers, channel, channel_key, expires_at)
-              values (?, ?, ?, ?, ?, ?, ?, ?, unixepoch() + ?) returning *`,
+        sql: `insert into approvals (task_id, agent_id, capability, scope, subject, approvers, channel, channel_key, payload, expires_at)
+              values (?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch() + ?) returning *`,
         args: [
           input.taskId,
           input.agentId,
@@ -359,6 +381,7 @@ export function openStore(file: string): Store {
           input.approvers,
           input.channel,
           input.channelKey,
+          input.payload ?? null,
           input.ttlHours * 3600,
         ],
       });

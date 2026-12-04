@@ -453,6 +453,7 @@ function openAgent(id) {
       <dt>简介</dt><dd>${esc(a.description || '—')}</dd>
       <dt>身份</dt><dd><a href="#" onclick="closeDrawer();go('identities');openIdentity('${esc(a.identityId)}');return false">${esc(identityName(a.identityId))}</a></dd>
       <dt>执行模式</dt><dd><a href="#" onclick="closeDrawer();go('executions');openExecution('${esc(a.executionId)}');return false">${esc(executionName(a.executionId))}</a></dd>
+      <dt>Owner</dt><dd class="mono">${(a.owners || []).length ? (a.owners || []).map((o) => esc(o)).join('<br>') : '<span class="muted">未配置（自改一律要审批）</span>'}</dd>
     </dl>
     <div>
       <div class="muted" style="margin-bottom:6px">提示词</div>
@@ -572,6 +573,8 @@ function editAgent(id) {
     <label class="field"><span>id（不可修改）</span><input class="mono" value="${esc(a.id)}" disabled /></label>
     <label class="field"><span>名称</span><input id="a-name" value="${esc(a.name)}" /></label>
     <label class="field"><span>简介</span><input id="a-desc" value="${esc(a.description || '')}" placeholder="一句话说明它负责什么" /></label>
+    <label class="field"><span>Owner（飞书 open_id，逗号分隔；owner 提的自改免审批）</span>
+      <input id="a-owners" class="mono" value="${esc((ref?.owners || []).join(', '))}" placeholder="ou_xxx, ou_yyy" /></label>
     <div>
       <div class="muted" style="margin-bottom:6px">公共指令（勾选后可用）</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-bottom:12px">
@@ -643,6 +646,7 @@ async function saveAgentProfile(id) {
     description: $('a-desc').value.trim(),
     identity: $('a-identity').value,
     execution: $('a-execution').value,
+    owners: $('a-owners').value.split(/[,，\s]+/).map((x) => x.trim()).filter(Boolean),
     commands: sharedChecked,
     privateCommands,
   };

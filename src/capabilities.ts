@@ -44,6 +44,7 @@ export const CAPABILITY_SPECS: Record<string, CapabilitySpec> = {
   memory: { name: '记忆', desc: '跨任务的笔记与检索', params: {} },
   messaging: { name: '协作', desc: '向其他 Agent 求助', params: {} },
   doc: { name: '文档', desc: '长答案转飞书文档并授权给群', params: {} },
+  self: { name: '自我配置', desc: '改自己的回答方式、追加提示词、记笔记（受 owner 约束）', params: {} },
   permission: { name: '审批', desc: '发起与审批权限申请', params: {} },
   workflow: { name: '流程', desc: '启动与推进固定流程', params: {} },
   knowledge: { name: '知识', desc: '检索外部知识库', params: {} },

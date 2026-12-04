@@ -104,6 +104,8 @@ const agentSchema = z.object({
   identity: z.string().min(1),
   /** 引用 executions.yaml */
   execution: z.string().min(1),
+  /** 谁可以批准它的自改：飞书 open_id 白名单 */
+  owners: z.array(z.string()).default([]),
   /** 勾选的公共指令 id */
   commands: z.array(z.string()).default([]),
   /** 该 Agent 私有的指令（归 Agent 自己所有） */
@@ -179,6 +181,8 @@ export interface AgentDef {
   answer: AnswerProfile;
   /** 生效的指令：勾选的公共指令 + 私有指令 */
   commands: CommandDef[];
+  /** 可以批准它自改的人（飞书 open_id） */
+  owners: string[];
   models: ExecutionDef['models'];
   policy: Pick<ExecutionDef, 'concurrency' | 'taskTimeoutMin' | 'permissionMode' | 'requireApproval'>;
   harness: ExecutionDef['harness'];
@@ -341,6 +345,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
         ...commands.data.filter((c) => agent.commands.includes(c.id)),
         ...agent.privateCommands,
       ],
+      owners: agent.owners,
       models: execution.models,
       harness: execution.harness,
       policy: {

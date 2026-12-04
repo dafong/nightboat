@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { AgentDef, PlatformConfig, TaskKind } from './config.js';
 import { parseUseModel, runAgentTask, type ExecutorConfig, type RunResult } from './executor.js';
@@ -41,6 +42,8 @@ export interface TaskRequest {
   onTask?: (task: TaskRow) => void;
   /** 求助深度，防止 Agent 之间循环转派 */
   depth?: number;
+  /** 消息发送者的 open_id（飞书渠道），用于判定 owner */
+  sender?: string;
 }
 
 export interface TaskOutcome {
@@ -86,6 +89,20 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
         '需要反复用的脚本、结论可以写在这里。',
     );
   }
+  if (agent.capabilities.self !== undefined) {
+    parts.push(
+      [
+        '【自我配置】你可以用平台接口调整自己的回答方式、追加提示词、写记忆；',
+        '用 $NIGHTBOAT_SELF_TOKEN 鉴权，$NIGHTBOAT_PLATFORM_URL 是服务地址：',
+        '  curl -s "$NIGHTBOAT_PLATFORM_URL/api/self" -H "x-self-token: $NIGHTBOAT_SELF_TOKEN"',
+        '  curl -s -X PATCH "$NIGHTBOAT_PLATFORM_URL/api/self/answer" -H "x-self-token: $NIGHTBOAT_SELF_TOKEN" -H "content-type: application/json" -d \'{"showVerification":false}\'',
+        '  curl -s -X POST "$NIGHTBOAT_PLATFORM_URL/api/self/persona" -H "x-self-token: $NIGHTBOAT_SELF_TOKEN" -H "content-type: application/json" -d \'{"text":"…"}\'',
+        '  curl -s -X POST "$NIGHTBOAT_PLATFORM_URL/api/self/notes" -H "x-self-token: $NIGHTBOAT_SELF_TOKEN" -H "content-type: application/json" -d \'{"path":"deploy.md","content":"…"}\'',
+        '返回 pending=true 表示已发起审批，不要重复提交。',
+      ].join('\n'),
+    );
+  }
+
   if (agent.answer) {
     const rules = agent.answer.style === 'concise'
       ? [
@@ -255,6 +272,7 @@ export class Runtime {
     const kind = request.kind ?? this.deps.registry.inferKind({ text: request.prompt });
     const model = this.deps.registry.pickModel(agent, kind, request.model);
 
+    const selfToken = randomUUID();
     const task = await this.deps.store.createTask({
       agentId: agent.id,
       channel: request.channel ?? 'cli',
@@ -262,6 +280,8 @@ export class Runtime {
       sourceKey: request.sourceKey ?? null,
       input: request.prompt,
       model: model.id,
+      sender: request.sender ?? null,
+      selfToken,
     });
 
     request.onTask?.(task);
@@ -317,6 +337,9 @@ export class Runtime {
           NIGHTBOAT_DEPTH: String(depth),
           NIGHTBOAT_CMD: `node ${cliPath}`,
           DSH_PROVIDER: model.provider,
+          NIGHTBOAT_SELF_TOKEN: selfToken,
+          NIGHTBOAT_PLATFORM_URL: `http://127.0.0.1:${process.env.CONSOLE_PORT ?? '8091'}`,
+          NIGHTBOAT_TASK_ID: String(task.id),
         },
         onSession: (id) => {
           void this.deps.store.updateTask(task.id, { session_id: id });

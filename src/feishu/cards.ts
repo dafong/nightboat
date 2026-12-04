@@ -84,6 +84,13 @@ export interface ApprovalCardView {
   status?: 'pending' | 'approved' | 'denied';
 }
 
+const CAPABILITY_LABEL: Record<string, string> = {
+  repo: '改代码',
+  deploy: '发布',
+  self: '自我配置',
+  permission: '权限',
+};
+
 export function approvalCard(view: ApprovalCardView): unknown {
   const status = view.status ?? 'pending';
   const color = status === 'approved' ? 'green' : status === 'denied' ? 'red' : 'orange';
@@ -95,7 +102,7 @@ export function approvalCard(view: ApprovalCardView): unknown {
       tag: 'div',
       fields: [
         { is_short: true, text: { tag: 'lark_md', content: `**Agent**\n${view.agentName}` } },
-        { is_short: true, text: { tag: 'lark_md', content: `**申请**\n${view.capability}` } },
+        { is_short: true, text: { tag: 'lark_md', content: `**申请**\n${CAPABILITY_LABEL[view.capability] ?? view.capability}` } },
         { is_short: true, text: { tag: 'lark_md', content: `**范围**\n${view.scope}` } },
         { is_short: true, text: { tag: 'lark_md', content: `**审批单**\n#${view.approvalId}` } },
       ],

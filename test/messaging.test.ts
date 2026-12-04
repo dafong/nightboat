@@ -19,6 +19,7 @@ const config: PlatformConfig = {
       harness: { type: 'dsh' as const },
       answer: { style: 'concise' as const, evidence: false, showVerification: false, maxChars: 1200, docThreshold: 3000 },
       commands: [],
+      owners: [],
       capabilities: {
         repo: { url: 'ssh://git@host/cloth.git', mode: 'write', sparse: null },
         deploy: { script: '/x.sh', uploadDir: '/tmp' },
@@ -38,6 +39,7 @@ const config: PlatformConfig = {
       harness: { type: 'dsh' as const },
       answer: { style: 'concise' as const, evidence: false, showVerification: false, maxChars: 1200, docThreshold: 3000 },
       commands: [],
+      owners: [],
       capabilities: { repo: { url: 'ssh://git@host/game.git', mode: 'read', sparse: 'v1' }, memory: {}, messaging: {} },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
       policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write', requireApproval: [] },
@@ -52,6 +54,7 @@ const config: PlatformConfig = {
       harness: { type: 'dsh' as const },
       answer: { style: 'concise' as const, evidence: false, showVerification: false, maxChars: 1200, docThreshold: 3000 },
       commands: [],
+      owners: [],
       capabilities: { repo: { url: 'ssh://git@host/game.git', mode: 'read', sparse: null } },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
       policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'read-only', requireApproval: [] },

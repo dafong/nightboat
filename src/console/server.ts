@@ -12,6 +12,7 @@ import { onApprovalDecided, startRun } from '../workflow.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
 import { syncDshProfile } from '../dsh-profile.js';
 import { CAPABILITY_SPECS } from '../capabilities.js';
+import { applySelfChange, requestSelfChange } from '../self.js';
 import type { Registry } from '../registry.js';
 import type { Runtime } from '../runtime.js';
 import type { Store } from '../store.js';
@@ -128,12 +129,88 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
         json(res, 404, { error: 'not found' });
         return;
       }
-      if (!authorized(req, url, token)) {
+      // /api/self 用任务级 token 鉴权，不走控制台 token
+      if (!path.startsWith('/api/self') && !authorized(req, url, token)) {
         json(res, 401, { error: 'unauthorized' });
         return;
       }
 
       const parts = path.split('/').filter(Boolean); // ['api', ...]
+
+      // ---- Agent 自我配置（任务级 token）----
+      if (path.startsWith('/api/self')) {
+        const token = String(req.headers['x-self-token'] ?? '');
+        const task = token ? await store.findTaskBySelfToken(token) : null;
+        if (!task) {
+          json(res, 401, { error: '无效的自改凭证' });
+          return;
+        }
+        const agent = registry.agent(task.agent_id);
+        if (!agent) {
+          json(res, 404, { error: 'Agent 不存在' });
+          return;
+        }
+        const selfDeps = { store, registry, log };
+
+        if (req.method === 'GET' && path === '/api/self') {
+          const identity = registry.config.identities.find((i) => i.id === agent.identityId);
+          json(res, 200, {
+            agent: { id: agent.id, name: agent.name, description: agent.description },
+            identity: identity ? { id: identity.id, name: identity.name, persona: identity.persona, answer: identity.answer } : null,
+            capabilities: Object.keys(agent.capabilities),
+            commands: agent.commands.map((c) => ({ id: c.id, triggers: c.triggers, description: c.description })),
+            owners: agent.owners,
+          });
+          return;
+        }
+
+        if ((req.method === 'PATCH' || req.method === 'POST') && path === '/api/self/answer') {
+          const body = await readBody(req);
+          const result = await requestSelfChange(selfDeps, agent, task, 'answer', body as Record<string, unknown>);
+          json(res, 200, {
+            applied: result.applied,
+            pending: !result.applied,
+            approvalId: result.approvalId,
+            message: result.applied ? `已生效：${result.description}` : `已发起审批 #${result.approvalId}`,
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && path === '/api/self/persona') {
+          const body = await readBody(req);
+          const result = await requestSelfChange(selfDeps, agent, task, 'persona', { text: body.text });
+          json(res, 200, {
+            applied: result.applied,
+            pending: !result.applied,
+            approvalId: result.approvalId,
+            message: result.applied ? '已追加提示词' : `已发起审批 #${result.approvalId}`,
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && path === '/api/self/notes') {
+          const body = await readBody(req);
+          const notePath = String(body.path ?? '').trim();
+          const content = String(body.content ?? '').trim();
+          if (!notePath || !content) {
+            json(res, 400, { error: 'path 与 content 必填' });
+            return;
+          }
+          await store.saveNote({
+            owner: agent.id,
+            project: String(body.project ?? ''),
+            path: notePath,
+            content,
+            tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+          });
+          await store.audit({ actorType: 'agent', actorId: agent.id, action: 'self.note', entity: 'note', entityId: notePath, detail: content.slice(0, 300) });
+          json(res, 200, { applied: true, message: '已记下' });
+          return;
+        }
+
+        json(res, 404, { error: '未知的自改接口' });
+        return;
+      }
 
       // ---- 只读总览 ----
       if (req.method === 'GET' && path === '/api/state') {
@@ -188,6 +265,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           description: String(body.description ?? ''),
           identity,
           execution,
+          owners: Array.isArray(body.owners) ? body.owners.map(String) : [],
           commands: Array.isArray(body.commands) ? body.commands.map(String) : [],
           privateCommands: [],
         });
@@ -525,8 +603,17 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
         }
         await onApprovalDecided({ store, runtime, registry, log }, id, approve).catch(() => {});
 
-        // 发布类审批：批准后在服务端直接发布
         const approval = result.approval;
+
+        // 自改类审批：批准后应用到身份
+        if (approve && approval?.capability === 'self' && approval.payload) {
+          const agent = registry.agent(approval.agent_id);
+          if (agent) {
+            await applySelfChange({ store, registry, log }, agent, approval.scope as 'answer' | 'persona', JSON.parse(approval.payload));
+          }
+        }
+
+        // 发布类审批：批准后在服务端直接发布
         if (approve && approval?.capability === 'deploy' && approval.task_id) {
           const task = await store.getTask(approval.task_id);
           if (task) {

@@ -10,6 +10,7 @@ import { approvalCard, taskCard, type CardTaskView } from './cards.js';
 import { decideApproval } from '../approval.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
 import { commandsForAgent, expandPrompt, matchCommand, renderHelp } from '../commands.js';
+import { applySelfChange, type SelfDeps } from '../self.js';
 import type { CommandMatch } from '../commands.js';
 import { spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
@@ -140,6 +141,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
         channel: 'feishu',
         channelKey: `${deps.appId}:${input.chatId}`,
         sourceKey: input.messageId,
+        sender: input.senderOpenId ?? undefined,
         onTask: (task: TaskRow) => {
           view.taskId = task.id;
           if (cardId) {
@@ -404,6 +406,18 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     void (async () => {
       try {
         await deps.onApprovalDecided?.(value.id!, approved).catch(() => {});
+
+        if (approval?.status === 'approved' && approval.capability === 'self' && approval.payload) {
+          const selfAgent = deps.registry.agent(approval.agent_id);
+          if (selfAgent) {
+            await applySelfChange(
+              { store: deps.store, registry: deps.registry, log: deps.log } as SelfDeps,
+              selfAgent,
+              approval.scope as 'answer' | 'persona',
+              JSON.parse(approval.payload),
+            ).catch((err) => deps.log('error', '应用自改失败', { error: String(err) }));
+          }
+        }
 
         if (approval?.status === 'approved' && approval.capability === 'deploy' && approval.task_id) {
           const task = await deps.store.getTask(approval.task_id);
