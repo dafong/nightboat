@@ -529,29 +529,91 @@ function viewIdentities() {
 }
 const refsOf = (identityId) => state.agents.filter((a) => a.identityId === identityId).length;
 
+const CAP_META = {
+  repo: { name: '仓库', params: ['repo', 'mode', 'sparse'] },
+  deploy: { name: '发布', params: ['script', 'build'] },
+  memory: { name: '记忆', params: [] },
+  messaging: { name: '协作', params: [] },
+  permission: { name: '审批', params: [] },
+  workflow: { name: '流程', params: [] },
+  knowledge: { name: '知识', params: [] },
+};
+
+function capField(cap, key, value) {
+  const label = { repo: '仓库名', mode: '读写', sparse: '稀疏目录', script: '部署脚本', build: '构建命令' }[key] || key;
+  if (key === 'mode') {
+    return `<label class="field"><span>${label}</span><select data-param="${cap}.${key}">
+      <option value="read" ${value === 'read' ? 'selected' : ''}>read（只读）</option>
+      <option value="write" ${value === 'write' ? 'selected' : ''}>write（可改）</option></select></label>`;
+  }
+  return `<label class="field"><span>${label}</span><input class="mono" data-param="${cap}.${key}" value="${esc(value || '')}" /></label>`;
+}
+
 function openIdentity(id) {
   const i = id ? state.identities.find((x) => x.id === id) : null;
+  const caps = (i && i.capabilities) || { memory: {}, messaging: {} };
   $('drawer-title').textContent = i ? i.name : '新建身份';
   $('drawer-body').innerHTML = `
     <div class="row" style="gap:10px">
-      <label class="field" style="width:200px"><span>id</span><input id="i-id" class="mono" value="${esc(i ? i.id : '')}" ${i ? 'disabled' : ''} /></label>
-      <label class="field grow"><span>名称</span><input id="i-name" value="${esc(i ? i.name : '')}" /></label>
+      <label class="field" style="width:200px"><span>id</span><input id="i-id" class="mono" value="${esc(i ? i.id : '')}" ${i ? 'disabled' : ''} placeholder="dev" /></label>
+      <label class="field grow"><span>名称</span><input id="i-name" value="${esc(i ? i.name : '')}" placeholder="开发" /></label>
     </div>
-    <label class="field"><span>提示词（每次任务前注入）</span><textarea id="i-persona" rows="7">${esc(i ? i.persona : '')}</textarea></label>
-    <label class="field"><span>能力（JSON，键为能力名，值为参数）</span>
-      <textarea id="i-caps" class="code" rows="10">${esc(JSON.stringify(i ? i.capabilities : { memory: {}, messaging: {} }, null, 2))}</textarea></label>
-    <div class="muted">可用能力：${state.capabilities.map((c) => c.id).join('、')}</div>`;
+    <label class="field"><span>提示词（每次任务前注入）</span><textarea id="i-persona" rows="6">${esc(i ? i.persona : '')}</textarea></label>
+    <div>
+      <div class="muted" style="margin-bottom:8px">能力</div>
+      ${Object.entries(CAP_META).map(([cap, meta]) => {
+        const on = Boolean(caps[cap]);
+        const val = caps[cap] || {};
+        return `<div class="cap-block" data-cap="${cap}" style="border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:8px">
+          <label class="row" style="gap:8px;cursor:pointer">
+            <input type="checkbox" style="width:auto" ${on ? 'checked' : ''} onchange="toggleCap(this)" data-cap-check="${cap}" />
+            <b style="font-weight:500">${meta.name}</b><span class="muted mono">${cap}</span>
+          </label>
+          ${meta.params.length ? `<div class="cap-params" style="margin-top:8px;display:${on ? 'grid' : 'none'};gap:8px;grid-template-columns:${meta.params.length === 3 ? '1fr 120px 1fr' : '1.4fr 1fr'}">
+            ${meta.params.map((k) => `<div data-param-wrap="${cap}.${k}">${capField(cap, k, val[k])}</div>`).join('')}
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
   $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveIdentity('${esc(i ? i.id : '')}')">保存</button>`;
   openDrawer();
 }
+
+function toggleCap(el) {
+  const block = el.closest('.cap-block');
+  const params = block.querySelector('.cap-params');
+  if (params) params.style.display = el.checked ? 'grid' : 'none';
+}
+
+function readCapabilities() {
+  const caps = {};
+  document.querySelectorAll('[data-cap-check]').forEach((check) => {
+    if (!check.checked) return;
+    const cap = check.dataset.capCheck;
+    const meta = CAP_META[cap];
+    if (!meta.params.length) { caps[cap] = {}; return; }
+    const out = {};
+    for (const key of meta.params) {
+      const input = document.querySelector(`[data-param="${cap}.${key}"]`);
+      if (!input) continue;
+      const value = input.value.trim();
+      if (value) out[key] = value;
+    }
+    caps[cap] = out;
+  });
+  return caps;
+}
+
 async function saveIdentity(origId) {
   const id = origId || $('i-id').value.trim();
-  let caps;
-  try { caps = JSON.parse($('i-caps').value); } catch { return toast('能力不是合法 JSON'); }
-  const identity = { id, name: $('i-name').value.trim(), persona: $('i-persona').value, capabilities: caps };
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) return toast('id 只能用小写字母、数字和连字符');
+  const identity = { id, name: $('i-name').value.trim(), persona: $('i-persona').value, capabilities: readCapabilities() };
+  if (!identity.name) return toast('名称必填');
+  if (Object.keys(identity.capabilities).length === 0) return toast('至少选一个能力');
   try { await api('/api/identities', { method: 'POST', body: JSON.stringify({ identity }) }); toast('已保存'); closeDrawer(); await refresh(); }
   catch (e) { toast('保存失败：' + e.message); }
 }
+
 async function removeIdentity(id) {
   if (!confirm(`删除身份 ${id}？`)) return;
   try { await api('/api/identities/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
