@@ -7,11 +7,14 @@ import { existsSync } from 'node:fs';
 import type { AgentDef } from './config.js';
 import type { Registry } from './registry.js';
 import type { Store, TaskRow, ApprovalRow } from './store.js';
+import type { Runtime } from './runtime.js';
 import { hasGrant, requestApproval } from './approval.js';
 
 export interface PublishDeps {
   store: Store;
   registry: Registry;
+  /** 冲突解决要用到执行器 */
+  runtime?: Runtime;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** 审批卡片渲染（可选，飞书渠道注入） */
   onApprovalNeeded?: (approval: ApprovalRow) => Promise<string | null>;
@@ -77,6 +80,53 @@ export async function requestDeployApproval(
   return approval;
 }
 
+/**
+ * 变基冲突交给 Agent 解决：让它读冲突、理解两边意图后合并。
+ * 平台只负责校验（没有残留标记）和收尾（git add + rebase --continue）。
+ */
+export async function resolveConflicts(
+  deps: PublishDeps,
+  agent: AgentDef,
+  workspace: string,
+  task: TaskRow,
+): Promise<{ ok: boolean; message: string }> {
+  if (!deps.runtime) return { ok: false, message: '没有可用的执行器' };
+
+  const conflicted = await run('git', ['diff', '--name-only', '--diff-filter=U'], workspace, GIT_ENV);
+  const files = conflicted.out.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (files.length === 0) return { ok: false, message: '没有找到冲突文件' };
+
+  deps.log('warn', '变基冲突，交给 Agent 解决', { taskId: task.id, files });
+  const prompt = [
+    '仓库正处于 git rebase 冲突状态。你的任务是解决冲突，不要做其它改动。',
+    `冲突文件：${files.join(', ')}`,
+    '要求：',
+    '1. 阅读每个冲突文件里的 <<<<<<< / ======= / >>>>>>> 标记，理解两边各自的意图；',
+    '2. 合并成一个同时保留两边意图的结果，删除所有冲突标记；',
+    '3. 只改冲突文件，不要顺手改别的；不要执行 git 命令，也不要提交。',
+    '完成后用一句话说明你是怎么合并的。',
+  ].join('\n');
+
+  const result = await deps.runtime.runInWorkspace({
+    agentId: agent.id,
+    cwd: workspace,
+    prompt,
+    timeoutMs: 8 * 60_000,
+  });
+  if (result.ok === false && !result.text) return { ok: false, message: 'Agent 执行失败' };
+
+  // 校验：不能残留冲突标记
+  const markers = await run('git', ['grep', '-n', '-e', '<<<<<<<', '-e', '>>>>>>>'], workspace, GIT_ENV);
+  if (markers.code === 0) {
+    return { ok: false, message: `仍有冲突标记残留：${markers.out.split('\n')[0] ?? ''}` };
+  }
+
+  const add = await run('git', ['add', '-A'], workspace, GIT_ENV);
+  if (add.code !== 0) return { ok: false, message: 'git add 失败' };
+  deps.log('info', '冲突已由 Agent 解决', { taskId: task.id, summary: result.text.slice(0, 120) });
+  return { ok: true, message: result.text.slice(0, 200) };
+}
+
 export async function publishTask(deps: PublishDeps, task: TaskRow): Promise<PublishResult> {
   const agent = deps.registry.agent(task.agent_id);
   if (!agent) return { ok: false, message: `未注册的 Agent: ${task.agent_id}` };
@@ -103,10 +153,18 @@ export async function publishTask(deps: PublishDeps, task: TaskRow): Promise<Pub
   await run('git', ['fetch', 'origin'], workspace, GIT_ENV);
   const branch = await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], workspace, GIT_ENV);
   const branchName = branch.out.trim() || 'master';
-  const rebase = await run('git', ['rebase', `origin/${branchName}`], workspace, GIT_ENV);
+  let rebase = await run('git', ['rebase', `origin/${branchName}`], workspace, GIT_ENV);
   if (rebase.code !== 0) {
-    await run('git', ['rebase', '--abort'], workspace, GIT_ENV);
-    return { ok: false, message: `与远端冲突，已回滚本地变基：${rebase.out.slice(-300)}` };
+    const resolved = await resolveConflicts(deps, agent, workspace, task);
+    if (!resolved.ok) {
+      await run('git', ['rebase', '--abort'], workspace, GIT_ENV);
+      return { ok: false, message: `与远端冲突，自动解决失败已回滚：${resolved.message}` };
+    }
+    rebase = await run('git', ['rebase', '--continue'], workspace, { ...GIT_ENV, GIT_EDITOR: 'true' });
+    if (rebase.code !== 0) {
+      await run('git', ['rebase', '--abort'], workspace, GIT_ENV);
+      return { ok: false, message: `冲突已处理但变基未完成：${rebase.out.slice(-300)}` };
+    }
   }
 
   // 3. 推送

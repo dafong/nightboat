@@ -104,6 +104,27 @@ export class Runtime {
 
   constructor(private readonly deps: RuntimeDeps) {}
 
+  /** 在已有工作区里执行一次任务（不新建任务、不准备 workspace），用于冲突解决这类内部步骤 */
+  async runInWorkspace(input: {
+    agentId: string;
+    cwd: string;
+    prompt: string;
+    timeoutMs?: number;
+  }): Promise<RunResult> {
+    const agent = this.deps.registry.agent(input.agentId);
+    if (!agent) throw new Error(`未注册的 Agent: ${input.agentId}`);
+    const model = this.deps.registry.pickModel(agent, 'edit');
+    return runAgentTask(this.deps.executor, {
+      cwd: input.cwd,
+      prompt: input.prompt,
+      model: model.model,
+      permissionMode: 'workspace-write',
+      sessionId: null,
+      timeoutMs: input.timeoutMs ?? 10 * 60_000,
+      onLog: (line) => this.deps.log('info', `[${agent.id}] ${line}`),
+    });
+  }
+
   /** 渠道创建后注入：由它负责把审批单渲染成卡片并发出去 */
   setApprovalHandler(fn: (approval: ApprovalRow) => Promise<string | null>): void {
     this.approvalHandler = fn;

@@ -251,13 +251,13 @@ async function main(): Promise<void> {
   if (command === 'publish') {
     const id = Number(positional[1]);
     if (!id) throw new Error('用法: nb publish <任务id>');
-    const { store, registry } = await context();
+    const { store, registry, runtime } = await context();
     const task = await store.getTask(id);
     if (!task) throw new Error(`任务不存在: ${id}`);
     const agent = registry.agent(task.agent_id);
     if (!agent) throw new Error(`未注册的 Agent: ${task.agent_id}`);
 
-    const deps = { store, registry, log };
+    const deps = { store, registry, runtime, log };
     const approval = await requestDeployApproval(deps, task, agent);
     if (approval) {
       console.log(`需要审批：#${approval.id}（批准后重新执行 nb publish ${id}）`);

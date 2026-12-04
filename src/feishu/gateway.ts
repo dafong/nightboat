@@ -239,7 +239,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     if (approval?.status === 'approved' && approval.capability === 'deploy' && approval.task_id) {
       const task = await deps.store.getTask(approval.task_id);
       if (task) {
-        const result = await publishTask({ store: deps.store, registry: deps.registry, log: deps.log }, task);
+        const result = await publishTask({ store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log }, task);
         const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
         if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
       }

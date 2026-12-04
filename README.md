@@ -28,7 +28,7 @@ node dist/src/cli.js flow run release-with-approval --input "…"
 node dist/src/cli.js flow status 1
 node dist/src/cli.js flow resume 1
 
-# 发布（提交 → 推送 → 构建 → 部署；需 deploy 授权）
+# 发布（提交 → 推送 → 构建 → 部署；冲突会交给 Agent 自动解决；需 deploy 授权）
 node dist/src/cli.js publish 12
 
 # 审批

@@ -183,7 +183,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           json(res, 404, { error: 'agent not found' });
           return;
         }
-        const deps = { store, registry, log };
+        const deps = { store, registry, runtime, log };
         const approval = await requestDeployApproval(deps, task, agent);
         if (approval) {
           json(res, 200, { ok: false, needsApproval: true, approvalId: approval.id, message: `需要审批 #${approval.id}` });
