@@ -6,13 +6,26 @@
 #   router    先由分诊 Agent 接住，再转给合适的 Agent
 
 bindings:
-  # Friday · 分析群
+  # Friday · 分析群（shared：默认分析师，前缀「开发」走开发助理）
   - id: friday-analysis
     channel: feishu
     channelKey:
       appId: cli_a926a266b9b8dbd6
       chatId: oc_0a2bc4ca69015fe98822959abd9ae2eb
     agentId: product-analyst
+    mode: shared
+    routes:
+      - { prefix: '开发', agent: dev-assistant }
+      - { prefix: 'dev', agent: dev-assistant }
+    priority: 100
+
+  # Friday · 开发群
+  - id: friday-dev
+    channel: feishu
+    channelKey:
+      appId: cli_a926a266b9b8dbd6
+      chatId: oc_6b0615549d501cfd6b14decacbaa10bf
+    agentId: dev-assistant
     mode: dedicated
     priority: 100
 

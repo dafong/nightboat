@@ -10,7 +10,7 @@ import { requestApproval } from './approval.js';
 export interface WorkflowDeps {
   store: Store;
   runtime: Runtime;
-  config: PlatformConfig;
+  registry: { config: PlatformConfig; agent(id: string): { id: string } | undefined };
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -37,7 +37,7 @@ export interface StartResult {
 }
 
 export async function startRun(deps: WorkflowDeps, defId: string, input: string, channel: string, channelKey: string): Promise<StartResult> {
-  const def = findWorkflow(deps.config, defId);
+  const def = findWorkflow(deps.registry.config, defId);
   if (!def) throw new Error(`没有这个流程: ${defId}`);
 
   const run = await deps.store.createRun({ defId, context: JSON.stringify({ input }) });
@@ -65,7 +65,7 @@ async function stepState(
 export async function advanceRun(deps: WorkflowDeps, runId: number, channel = 'cli', channelKey = ''): Promise<StartResult> {
   const run = await deps.store.getRun(runId);
   if (!run) throw new Error(`流程实例不存在: ${runId}`);
-  const def = findWorkflow(deps.config, run.def_id);
+  const def = findWorkflow(deps.registry.config, run.def_id);
   if (!def) throw new Error(`流程定义不存在: ${run.def_id}`);
 
   const context: Record<string, string> = JSON.parse(run.context || '{}');
@@ -119,7 +119,7 @@ export async function advanceRun(deps: WorkflowDeps, runId: number, channel = 'c
       }
 
       const approval = await requestApproval(deps, {
-        agent: deps.config.agents.find((a) => a.id === (def.steps.find((s) => s.type === 'agent_task')?.agent ?? ''))!,
+        agent: deps.registry.config.agents.find((a) => a.id === (def.steps.find((s) => s.type === 'agent_task')?.agent ?? ''))!,
         need: { capability: 'workflow', scope: def.id },
         subject: step.subject || `${def.name} 等待审批`,
         taskId: null,

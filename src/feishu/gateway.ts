@@ -189,8 +189,12 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     const duplicated = await deps.store.findBySource('feishu', `${deps.appId}:${chatId}`, message.message_id);
     if (duplicated) return;
 
-    deps.log('info', '收到需求', { agent: binding.agentId, chatId, text: text.slice(0, 60) });
-    chain = chain.then(() => runTask(input, binding.agentId)).catch((err) => {
+    const routed = deps.registry.routeText(binding, text);
+    if (!routed.text) return;
+    input.text = routed.text;
+
+    deps.log('info', '收到需求', { agent: routed.agentId, chatId, text: routed.text.slice(0, 60) });
+    chain = chain.then(() => runTask(input, routed.agentId)).catch((err) => {
       deps.log('error', '任务执行异常', { error: String(err) });
     });
   };

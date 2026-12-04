@@ -33,9 +33,9 @@ const config: PlatformConfig = {
     },
   ],
   bindings: [
-    { id: 'b1', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatA' }, agentId: 'dev', mode: 'dedicated', priority: 10 },
-    { id: 'b2', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatA' }, agentId: 'analyst', mode: 'dedicated', priority: 50 },
-    { id: 'b3', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatB' }, agentId: 'analyst', mode: 'dedicated', priority: 10 },
+    { id: 'b1', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatA' }, agentId: 'dev', mode: 'dedicated', routes: [], priority: 10 },
+    { id: 'b2', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatA' }, agentId: 'analyst', mode: 'dedicated', routes: [], priority: 50 },
+    { id: 'b3', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatB' }, agentId: 'analyst', mode: 'dedicated', routes: [], priority: 10 },
   ],
   workflows: [],
 };
@@ -90,4 +90,21 @@ test('任务类型推断：图片优先于长文本', () => {
   assert.equal(registry.inferKind({ text: 'x', hasImage: true, tokensEstimate: 200_000 }), 'vision');
   assert.equal(registry.inferKind({ text: 'x', tokensEstimate: 200_000 }), 'long-context');
   assert.equal(registry.inferKind({ text: 'x' }), undefined);
+});
+
+test('shared 模式：前缀路由并去掉前缀', () => {
+  const shared = {
+    ...config.bindings[2]!,
+    id: 'shared',
+    mode: 'shared' as const,
+    agentId: 'analyst',
+    routes: [{ prefix: '开发', agent: 'dev' }],
+  };
+  assert.deepEqual(registry.routeText(shared, '开发 改一下 README'), { agentId: 'dev', text: '改一下 README' });
+  assert.deepEqual(registry.routeText(shared, '看看这个配置'), { agentId: 'analyst', text: '看看这个配置' });
+});
+
+test('dedicated 模式：不解析前缀', () => {
+  const dedicated = config.bindings[0]!;
+  assert.deepEqual(registry.routeText(dedicated, '开发 xx'), { agentId: 'dev', text: '开发 xx' });
 });

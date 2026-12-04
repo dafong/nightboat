@@ -10,6 +10,7 @@ import { openStore } from './store.js';
 import { Runtime } from './runtime.js';
 import { startFeishuGateway } from './feishu/gateway.js';
 import { onApprovalDecided } from './workflow.js';
+import { startConsole } from './console/server.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -71,7 +72,7 @@ async function main(): Promise<void> {
   ];
   if (appIds.length === 0) throw new Error('bindings.yaml 里没有飞书应用');
 
-  const workflowDeps = { store, runtime, config, log };
+  const workflowDeps = { store, runtime, registry, log };
 
   const gateways: Awaited<ReturnType<typeof startFeishuGateway>>[] = [];
   for (const appId of appIds) {
@@ -107,11 +108,22 @@ async function main(): Promise<void> {
     }
   }, 60_000);
 
-  log('info', 'nightboat 启动', { apps: appIds.length, agents: config.agents.length, workflows: config.workflows.length });
+  const consolePort = Number(process.env.CONSOLE_PORT ?? 0);
+  const consoleToken = process.env.CONSOLE_TOKEN ?? '';
+  const consoleHandle =
+    consolePort > 0 ? startConsole({ store, registry, runtime, token: consoleToken, log }, consolePort) : null;
+
+  log('info', 'nightboat 启动', {
+    apps: appIds.length,
+    agents: config.agents.length,
+    workflows: config.workflows.length,
+    console: consolePort > 0 ? consolePort : 'off',
+  });
 
   const shutdown = async () => {
     log('info', '正在退出');
     clearInterval(sweeper);
+    consoleHandle?.stop();
     for (const gateway of gateways) gateway.stop();
     await store.close();
     process.exit(0);

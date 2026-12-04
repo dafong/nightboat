@@ -40,7 +40,8 @@ async function setup() {
     },
   } as never;
   const log = () => {};
-  return { store, runtime, deps: { store, runtime, config, log }, calls };
+  const registry = { config, agent: (id: string) => config.agents.find((a: { id: string }) => a.id === id) };
+  return { store, runtime, deps: { store, runtime, registry, log }, calls };
 }
 
 test('模板渲染：input 与 step 输出', () => {

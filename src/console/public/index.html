@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nightboat 管理台</title>
+<style>
+  :root { --bd:#e5e6eb; --bg:#f7f8fa; --fg:#1d2129; --muted:#86909c; --pri:#3370ff; --ok:#00b42a; --warn:#ff7d00; --err:#f53f3f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif; color:var(--fg); background:var(--bg); }
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; background:#fff; border-bottom:1px solid var(--bd); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:16px; margin:0; }
+  nav { display:flex; gap:4px; padding:8px 20px 0; background:#fff; border-bottom:1px solid var(--bd); position:sticky; top:53px; z-index:9; }
+  nav button { border:0; background:none; padding:10px 14px; cursor:pointer; color:var(--muted); border-bottom:2px solid transparent; font-size:14px; }
+  nav button.active { color:var(--pri); border-bottom-color:var(--pri); font-weight:500; }
+  main { padding:20px; max-width:1400px; }
+  .card { background:#fff; border:1px solid var(--bd); border-radius:8px; padding:16px; margin-bottom:16px; }
+  .card h3 { margin:0 0 12px; font-size:14px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--bd); vertical-align:top; }
+  th { color:var(--muted); font-weight:normal; background:#fafbfc; }
+  tr:hover td { background:#fafbfc; }
+  input, textarea, select { font:inherit; padding:6px 8px; border:1px solid var(--bd); border-radius:6px; background:#fff; width:100%; }
+  textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; min-height:120px; }
+  button.btn { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--bd); background:#fff; cursor:pointer; }
+  button.btn.primary { background:var(--pri); color:#fff; border-color:var(--pri); }
+  button.btn.danger { color:var(--err); border-color:#ffd2d2; }
+  button.btn.ok { color:var(--ok); border-color:#c7f0d0; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#f0f2f5; color:var(--muted); }
+  .tag.ok { background:#e8ffea; color:var(--ok); }
+  .tag.warn { background:#fff7e8; color:var(--warn); }
+  .tag.err { background:#ffece8; color:var(--err); }
+  .muted { color:var(--muted); }
+  .row { display:flex; gap:10px; align-items:center; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  pre { white-space:pre-wrap; word-break:break-word; background:#fafbfc; border:1px solid var(--bd); border-radius:6px; padding:10px; font-size:12px; max-height:420px; overflow:auto; margin:0; }
+  .hidden { display:none !important; }
+  .empty { color:var(--muted); padding:20px; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Nightboat 管理台</h1>
+  <span class="muted" id="who"></span>
+  <div style="flex:1"></div>
+  <input id="token" placeholder="访问 token" style="width:220px" />
+  <button class="btn" onclick="saveToken()">保存</button>
+</header>
+
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+const TABS = [
+  ['overview','概览'], ['agents','Agents'], ['bindings','绑定'],
+  ['tasks','任务'], ['approvals','审批'], ['notes','记忆'], ['workflows','流程']
+];
+let state = { agents:[], models:[], bindings:[], workflows:[], tasks:[], approvals:[], notes:[] };
+let current = 'overview';
+let selectedTask = null;
+
+function token() { return localStorage.getItem('nb_token') || document.getElementById('token').value || ''; }
+function saveToken() {
+  localStorage.setItem('nb_token', document.getElementById('token').value.trim());
+  refresh();
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'content-type':'application/json', 'x-console-token': token(), ...(opts.headers||{}) }
+  });
+  if (res.status === 401) throw new Error('token 无效');
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fmt(ts) { if (!ts) return '-'; return new Date(ts * 1000).toLocaleString('zh-CN'); }
+function badge(status) {
+  const map = { answered:'ok', completed:'ok', approved:'ok', done:'ok', running:'warn', queued:'warn', awaiting_approval:'warn', pending:'warn', needs_input:'warn', failed:'err', denied:'err', rejected:'err', expired:'err' };
+  return `<span class="tag ${map[status]||''}">${esc(status)}</span>`;
+}
+
+function renderNav() {
+  document.getElementById('nav').innerHTML = TABS.map(([id,label]) =>
+    `<button class="${id===current?'active':''}" onclick="go('${id}')">${label}</button>`).join('');
+}
+function go(tab) { current = tab; renderNav(); render(); }
+
+async function refresh() {
+  try {
+    state = await api('/api/state');
+    document.getElementById('who').textContent =
+      `${state.agents.length} 个 Agent · ${state.bindings.length} 条绑定 · ${state.tasks.length} 个任务`;
+    render();
+  } catch (e) {
+    document.getElementById('main').innerHTML = `<div class="card">加载失败：${esc(e.message)}<br><span class="muted">在右上角填入 token 后点保存</span></div>`;
+  }
+}
+
+function render() {
+  const m = document.getElementById('main');
+  if (current === 'overview') m.innerHTML = viewOverview();
+  else if (current === 'agents') m.innerHTML = viewAgents();
+  else if (current === 'bindings') m.innerHTML = viewBindings();
+  else if (current === 'tasks') m.innerHTML = viewTasks();
+  else if (current === 'approvals') m.innerHTML = viewApprovals();
+  else if (current === 'notes') m.innerHTML = viewNotes();
+  else if (current === 'workflows') m.innerHTML = viewWorkflows();
+}
+
+function viewOverview() {
+  const pending = state.approvals.filter(a => a.status === 'pending');
+  const recent = state.tasks.slice(0, 8);
+  return `
+  <div class="grid2">
+    <div class="card"><h3>Agent</h3>${state.agents.map(a => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--bd)">
+      <div><b>${esc(a.name)}</b> <span class="muted">${esc(a.id)}</span></div>
+      <div class="muted">${Object.keys(a.capabilities||{}).join(' · ')}</div></div>`).join('')}</div>
+    <div class="card"><h3>待审批（${pending.length}）</h3>
+      ${pending.length ? pending.map(a => `<div style="padding:6px 0;border-bottom:1px solid var(--bd)">
+        <b>#${a.id}</b> ${esc(a.agent_id)} · ${esc(a.capability)}:${esc(a.scope)}
+        <div class="row" style="margin-top:6px"><button class="btn ok" onclick="decide(${a.id},true)">批准</button>
+        <button class="btn danger" onclick="decide(${a.id},false)">拒绝</button></div></div>`).join('') : '<div class="empty">没有待审批</div>'}
+    </div>
+  </div>
+  <div class="card"><h3>最近任务</h3>
+    <table><tr><th>#</th><th>Agent</th><th>输入</th><th>状态</th><th>时间</th></tr>
+    ${recent.map(t => `<tr><td>${t.id}</td><td>${esc(t.agent_id)}</td><td>${esc((t.input||'').slice(0,60))}</td><td>${badge(t.status)}</td><td class="muted">${fmt(t.created_at)}</td></tr>`).join('')}
+    </table></div>`;
+}
+
+function viewAgents() {
+  return state.agents.map(a => `
+  <div class="card">
+    <h3>${esc(a.name)} <span class="muted">${esc(a.id)}</span></h3>
+    <div class="grid2">
+      <div>
+        <label class="muted">角色提示词</label>
+        <textarea id="persona-${esc(a.id)}">${esc(a.persona)}</textarea>
+        <div class="row" style="margin-top:10px">
+          <span class="muted">默认模型</span>
+          <select id="model-${esc(a.id)}">${state.models.map(m => `<option ${m.id===a.models.default?'selected':''}>${esc(m.id)}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div>
+        <label class="muted">能力</label>
+        <pre>${esc(JSON.stringify(a.capabilities, null, 2))}</pre>
+        <label class="muted">可用模型 / 策略</label>
+        <pre>${esc(JSON.stringify({ allow: a.models.allow, policy: a.policy }, null, 2))}</pre>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" onclick="saveAgent('${esc(a.id)}')">保存</button></div>
+  </div>`).join('');
+}
+
+async function saveAgent(id) {
+  const persona = document.getElementById('persona-' + id).value;
+  const def = document.getElementById('model-' + id).value;
+  const allow = new Set(state.agents.find(a => a.id === id).models.allow);
+  allow.add(def);
+  try {
+    await api('/api/agents/' + encodeURIComponent(id), { method:'POST', body: JSON.stringify({ persona, models: { default: def, allow: [...allow] } }) });
+    await refresh();
+    alert('已保存');
+  } catch (e) { alert('保存失败：' + e.message); }
+}
+
+function viewBindings() {
+  return `<div class="card"><h3>渠道绑定</h3><table>
+    <tr><th>群 / 身份</th><th>Agent</th><th>模式</th><th>前缀路由</th><th></th></tr>
+    ${state.bindings.map(b => `<tr>
+      <td><div>${esc(b.id)}</div><div class="muted">${esc(b.channel)} · ${esc(b.channelKey.chatId || b.channelKey.path || '')}</div></td>
+      <td><select id="bagent-${esc(b.id)}">${state.agents.map(a => `<option value="${esc(a.id)}" ${a.id===b.agentId?'selected':''}>${esc(a.name)}</option>`).join('')}</select></td>
+      <td><select id="bmode-${esc(b.id)}">${['dedicated','shared','router'].map(m => `<option ${m===b.mode?'selected':''}>${m}</option>`).join('')}</select></td>
+      <td><input id="broutes-${esc(b.id)}" value='${esc(JSON.stringify(b.routes||[]))}' /></td>
+      <td><button class="btn primary" onclick="saveBinding('${esc(b.id)}')">保存</button></td>
+    </tr>`).join('')}
+  </table><div class="muted" style="margin-top:8px">前缀路由格式：[{"prefix":"开发","agent":"dev-assistant"}]</div></div>`;
+}
+
+async function saveBinding(id) {
+  const agentId = document.getElementById('bagent-' + id).value;
+  const mode = document.getElementById('bmode-' + id).value;
+  let routes = [];
+  try { routes = JSON.parse(document.getElementById('broutes-' + id).value || '[]'); } catch { return alert('前缀路由不是合法 JSON'); }
+  try {
+    await api('/api/bindings/' + encodeURIComponent(id), { method:'POST', body: JSON.stringify({ agentId, mode, routes }) });
+    await refresh(); alert('已保存');
+  } catch (e) { alert('保存失败：' + e.message); }
+}
+
+function viewTasks() {
+  return `<div class="card"><h3>任务</h3><table>
+    <tr><th>#</th><th>Agent</th><th>输入</th><th>状态</th><th>模型</th><th>时间</th><th></th></tr>
+    ${state.tasks.map(t => `<tr>
+      <td>${t.id}</td><td>${esc(t.agent_id)}</td><td>${esc((t.input||'').slice(0,50))}</td>
+      <td>${badge(t.status)}</td><td class="muted">${esc(t.model_used||'-')}</td><td class="muted">${fmt(t.created_at)}</td>
+      <td><button class="btn" onclick="showTask(${t.id})">详情</button></td></tr>`).join('')}
+  </table></div>
+  <div class="card ${selectedTask?'':'hidden'}" id="taskDetail">${selectedTask ? `
+    <h3>任务 #${selectedTask.id} ${badge(selectedTask.status)}</h3>
+    <div class="muted">${esc(selectedTask.agent_id)} · ${esc(selectedTask.model_used||'')} · ${fmt(selectedTask.created_at)}</div>
+    <h4>输入</h4><pre>${esc(selectedTask.input)}</pre>
+    <h4>输出</h4><pre>${esc(selectedTask.summary || selectedTask.error || '（无）')}</pre>
+    <div class="row" style="margin-top:10px"><button class="btn primary" onclick="rerun(${selectedTask.id})">重跑</button></div>` : ''}</div>`;
+}
+
+function showTask(id) { selectedTask = state.tasks.find(t => t.id === id) || null; render(); }
+async function rerun(id) {
+  if (!confirm('重跑会新建一个任务，继续吗？')) return;
+  try { const r = await api('/api/tasks/' + id + '/rerun', { method:'POST' }); alert('已执行：' + r.status); await refresh(); }
+  catch (e) { alert('失败：' + e.message); }
+}
+
+function viewApprovals() {
+  return `<div class="card"><h3>审批</h3><table>
+    <tr><th>#</th><th>Agent</th><th>申请</th><th>说明</th><th>状态</th><th>操作</th></tr>
+    ${state.approvals.map(a => `<tr>
+      <td>${a.id}</td><td>${esc(a.agent_id)}</td><td>${esc(a.capability)}:${esc(a.scope)}</td>
+      <td>${esc(a.subject)}</td><td>${badge(a.status)}</td>
+      <td>${a.status === 'pending' ? `<button class="btn ok" onclick="decide(${a.id},true)">批准</button>
+        <button class="btn danger" onclick="decide(${a.id},false)">拒绝</button>` : '<span class="muted">—</span>'}</td>
+    </tr>`).join('')}
+  </table></div>`;
+}
+
+async function decide(id, approve) {
+  try { await api(`/api/approvals/${id}/decide`, { method:'POST', body: JSON.stringify({ approve }) }); await refresh(); }
+  catch (e) { alert('操作失败：' + e.message); }
+}
+
+function viewNotes() {
+  return `<div class="card"><h3>记忆</h3>
+    <div class="row" style="margin-bottom:10px"><input id="noteq" placeholder="搜索关键词" style="max-width:300px" />
+      <button class="btn" onclick="refresh()">刷新</button></div>
+    <table><tr><th>Agent</th><th>路径</th><th>内容</th><th>标签</th><th></th></tr>
+    ${state.notes.map(n => `<tr>
+      <td>${esc(n.owner)}</td><td>${esc(n.path)}</td>
+      <td class="muted">${esc((n.content||'').slice(0,80))}</td><td>${esc(n.tags||'-')}</td>
+      <td><button class="btn danger" onclick="delNote(${n.id})">删除</button></td></tr>`).join('')}
+    </table>
+  </div>
+  <div class="card"><h3>新增 / 覆盖</h3>
+    <div class="grid2">
+      <div><label class="muted">Agent</label><select id="note-owner">${state.agents.map(a=>`<option>${esc(a.id)}</option>`).join('')}</select></div>
+      <div><label class="muted">路径</label><input id="note-path" placeholder="coat_task.md" /></div>
+    </div>
+    <div><label class="muted">内容</label><textarea id="note-content"></textarea></div>
+    <div><label class="muted">标签（逗号分隔）</label><input id="note-tags" /></div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" onclick="saveNote()">保存</button></div>
+  </div>`;
+}
+
+async function saveNote() {
+  const owner = document.getElementById('note-owner').value;
+  const path = document.getElementById('note-path').value.trim();
+  const content = document.getElementById('note-content').value;
+  const tags = document.getElementById('note-tags').value.split(',').map(s=>s.trim()).filter(Boolean);
+  if (!path) return alert('路径必填');
+  try { await api('/api/notes', { method:'POST', body: JSON.stringify({ owner, path, content, tags }) }); await refresh(); alert('已保存'); }
+  catch (e) { alert('失败：' + e.message); }
+}
+async function delNote(id) {
+  if (!confirm('删除这条记忆？')) return;
+  try { await api('/api/notes/' + id, { method:'DELETE' }); await refresh(); } catch (e) { alert('失败：' + e.message); }
+}
+
+function viewWorkflows() {
+  return `<div class="card"><h3>流程</h3>
+    ${state.workflows.map(w => `<div style="margin-bottom:16px">
+      <div class="row" style="justify-content:space-between">
+        <b>${esc(w.id)}</b><span class="muted">${esc(w.name)}</span>
+        <button class="btn danger" onclick="delWorkflow('${esc(w.id)}')">删除</button>
+      </div>
+      <textarea id="wf-${esc(w.id)}">${esc(JSON.stringify(w, null, 2))}</textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" onclick="saveWorkflow('${esc(w.id)}')">保存</button>
+        <input id="wfin-${esc(w.id)}" placeholder="运行输入" style="max-width:300px" />
+        <button class="btn" onclick="runWorkflow('${esc(w.id)}')">运行</button>
+      </div>
+    </div>`).join('')}
+  </div>
+  <div class="card"><h3>新建流程</h3>
+    <textarea id="wf-new" placeholder='{"id":"my-flow","name":"示例","steps":[{"id":"a","type":"agent_task","agent":"product-analyst","input":"{{input}}"}]}'></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn primary" onclick="saveWorkflow('new')">保存</button></div>
+  </div>`;
+}
+
+async function saveWorkflow(id) {
+  const raw = document.getElementById('wf-' + id).value;
+  let workflow;
+  try { workflow = JSON.parse(raw); } catch { return alert('不是合法 JSON'); }
+  try { await api('/api/workflows', { method:'POST', body: JSON.stringify({ workflow }) }); await refresh(); alert('已保存'); }
+  catch (e) { alert('失败：' + e.message); }
+}
+async function delWorkflow(id) {
+  if (!confirm('删除流程 ' + id + '？')) return;
+  try { await api('/api/workflows/' + encodeURIComponent(id), { method:'DELETE' }); await refresh(); } catch (e) { alert('失败：' + e.message); }
+}
+async function runWorkflow(id) {
+  const input = document.getElementById('wfin-' + id).value;
+  try { const r = await api('/api/workflows/' + encodeURIComponent(id) + '/run', { method:'POST', body: JSON.stringify({ input }) });
+    alert(`流程 #${r.runId} ${r.status}` + (r.approvalId ? `（审批 #${r.approvalId}）` : '')); await refresh(); }
+  catch (e) { alert('失败：' + e.message); }
+}
+
+document.getElementById('token').value = localStorage.getItem('nb_token') || '';
+renderNav();
+refresh();
+</script>
+</body>
+</html>

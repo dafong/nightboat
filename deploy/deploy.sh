@@ -14,9 +14,8 @@ mkdir -p "$RELEASE"
 tar xzf "$TARBALL" -C "$RELEASE" 2>/dev/null || tar xzf "$TARBALL" -C "$RELEASE"
 
 cd "$RELEASE"
-npm install --omit=dev --no-audit --no-fund >/dev/null
 npm install --no-audit --no-fund >/dev/null
-npx tsc -p tsconfig.json
+npm run build
 
 ln -sfn "$RELEASE" "$APP_DIR/current"
 chown -R cloth:cloth "$APP_DIR/releases" "$APP_DIR"

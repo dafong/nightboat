@@ -28,14 +28,47 @@ export interface CapabilityQuery {
 }
 
 export class Registry {
-  private readonly agentById = new Map<string, AgentDef>();
-  private readonly modelById = new Map<string, ModelDef>();
-  private readonly bindings: BindingDef[];
+  private agentById = new Map<string, AgentDef>();
+  private modelById = new Map<string, ModelDef>();
+  private bindings: BindingDef[] = [];
+  private platformConfig: PlatformConfig;
 
-  constructor(private readonly config: PlatformConfig) {
+  constructor(config: PlatformConfig) {
+    this.platformConfig = config;
+    this.build(config);
+  }
+
+  /** 配置热重载：保持对象身份不变，替换内部索引 */
+  reload(config: PlatformConfig): void {
+    this.platformConfig = config;
+    this.build(config);
+  }
+
+  get config(): PlatformConfig {
+    return this.platformConfig;
+  }
+
+  private build(config: PlatformConfig): void {
+    this.agentById = new Map();
+    this.modelById = new Map();
     for (const agent of config.agents) this.agentById.set(agent.id, agent);
     for (const model of config.models) this.modelById.set(model.id, model);
     this.bindings = [...config.bindings].sort((a, b) => b.priority - a.priority);
+  }
+
+  /**
+   * shared 模式：按前缀选 Agent，返回去掉前缀后的任务文本。
+   * 匹配不到前缀时用绑定的默认 Agent。
+   */
+  routeText(binding: BindingDef, text: string): { agentId: string; text: string } {
+    if (binding.mode !== 'shared') return { agentId: binding.agentId, text };
+    const trimmed = text.trimStart();
+    for (const route of binding.routes) {
+      if (trimmed.startsWith(route.prefix)) {
+        return { agentId: route.agent, text: trimmed.slice(route.prefix.length).trimStart() };
+      }
+    }
+    return { agentId: binding.agentId, text };
   }
 
   agents(): AgentDef[] {

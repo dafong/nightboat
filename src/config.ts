@@ -2,9 +2,9 @@
  * 配置加载：models.yaml / agents.yaml / bindings.yaml
  * 平台只认这三类定义，业务相关内容一律不进平台。
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 
 // ---------- 模型 ----------
@@ -76,6 +76,11 @@ export type AgentDef = z.infer<typeof agentSchema>;
 
 // ---------- 绑定 ----------
 
+const routeSchema = z.object({
+  prefix: z.string().min(1),
+  agent: z.string().min(1),
+});
+
 const bindingSchema = z.object({
   id: z.string().min(1),
   channel: z.string().min(1),
@@ -86,6 +91,8 @@ const bindingSchema = z.object({
   }),
   agentId: z.string().min(1),
   mode: z.enum(['dedicated', 'shared', 'router']).default('dedicated'),
+  /** shared 模式下的前缀路由：@bot 开发 xxx → dev-assistant */
+  routes: z.array(routeSchema).default([]),
   priority: z.number().int().default(0),
 });
 export type BindingDef = z.infer<typeof bindingSchema>;
@@ -178,6 +185,11 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     if (!agentIds.has(binding.agentId)) {
       throw new Error(`bindings.yaml: ${binding.id} 指向不存在的 Agent ${binding.agentId}`);
     }
+    for (const route of binding.routes) {
+      if (!agentIds.has(route.agent)) {
+        throw new Error(`bindings.yaml: ${binding.id} 的前缀 ${route.prefix} 指向不存在的 Agent ${route.agent}`);
+      }
+    }
   }
 
   for (const workflow of workflows.data) {
@@ -195,4 +207,15 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     bindings: bindings.data,
     workflows: workflows.data,
   };
+}
+
+/** 把内存配置写回 YAML（管理界面用）。注释会丢失，格式会重排。 */
+export function saveConfig(config: PlatformConfig): void {
+  const write = (name: string, data: unknown) =>
+    writeFileSync(join(config.dir, name), stringify(data, { lineWidth: 0 }), 'utf8');
+
+  write('models.yaml', { models: config.models });
+  write('agents.yaml', { agents: config.agents });
+  write('bindings.yaml', { bindings: config.bindings });
+  if (config.workflows.length > 0) write('workflows.yaml', { workflows: config.workflows });
 }

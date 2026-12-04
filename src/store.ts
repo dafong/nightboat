@@ -203,7 +203,9 @@ export interface Store {
   createMessage(input: { from: string; to: string; kind: string; correlationId: string; depth: number; payload: unknown }): Promise<void>;
   finishMessage(correlationId: string, status: string, reply: string): Promise<void>;
   saveNote(input: { owner: string; project?: string; path: string; content: string; tags?: string[] }): Promise<void>;
-  findNotes(input: { query?: string; tags?: string[]; owner?: string; limit?: number }): Promise<Array<{ owner: string; path: string; content: string; tags: string }>>;
+  findNotes(input: { query?: string; tags?: string[]; owner?: string; limit?: number }): Promise<Array<{ id: number; owner: string; path: string; content: string; tags: string }>>;
+  listTasks(limit: number): Promise<TaskRow[]>;
+  deleteNote(id: number): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -404,6 +406,13 @@ export function openStore(file: string): Store {
         args: [input.owner, input.project ?? '', input.path, input.content, (input.tags ?? []).join(',')],
       });
     },
+    async listTasks(limit) {
+      const res = await db.execute({ sql: 'select * from tasks order by id desc limit ?', args: [limit] });
+      return res.rows as unknown as TaskRow[];
+    },
+    async deleteNote(id) {
+      await db.execute({ sql: 'delete from memory_notes where id = ?', args: [id] });
+    },
     async findNotes(input) {
       const clauses: string[] = [];
       const args: string[] = [];
@@ -421,10 +430,10 @@ export function openStore(file: string): Store {
       }
       const where = clauses.length ? `where ${clauses.join(' and ')}` : '';
       const res = await db.execute({
-        sql: `select owner_agent as owner, path, content, tags from memory_notes ${where} order by updated_at desc limit ?`,
+        sql: `select id, owner_agent as owner, path, content, tags from memory_notes ${where} order by updated_at desc limit ?`,
         args: [...args, input.limit ?? 20],
       });
-      return res.rows as unknown as Array<{ owner: string; path: string; content: string; tags: string }>;
+      return res.rows as unknown as Array<{ id: number; owner: string; path: string; content: string; tags: string }>;
     },
     async close() {
       db.close();

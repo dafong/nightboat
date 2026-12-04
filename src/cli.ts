@@ -167,8 +167,9 @@ async function main(): Promise<void> {
 
   if (command === 'flow') {
     const sub = positional[1];
-    const { store, runtime, config } = await context();
-    const deps = { store, runtime, config, log };
+    const { store, runtime, registry } = await context();
+    const deps = { store, runtime, registry, log };
+    const config = registry.config;
 
     if (!sub || sub === 'list') {
       for (const workflow of config.workflows) {
@@ -228,13 +229,13 @@ async function main(): Promise<void> {
   if (command === 'approve' || command === 'deny') {
     const id = Number(positional[1]);
     if (!id) throw new Error(`用法: nb ${command} <审批单 id>`);
-    const { store, runtime, config } = await context();
+    const { store, runtime, registry } = await context();
     const result = await decideApproval(
       { store, log },
       { approvalId: id, approve: command === 'approve', by: flags.by ?? 'cli' },
     );
     if (result.ok) {
-      await onApprovalDecided({ store, runtime, config, log }, id, command === 'approve').catch(() => {});
+      await onApprovalDecided({ store, runtime, registry, log }, id, command === 'approve').catch(() => {});
     }
     await store.close();
     if (!result.ok) {

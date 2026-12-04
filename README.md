@@ -110,14 +110,33 @@ git push origin master          # 同时推到 GitLab 和 GitHub
 
 GitHub 走 SSH（本机密钥已授权到 `dafong`），内网 GitLab 走 HTTPS。
 
+## 管理界面
+
+浏览器打开 `http://<服务器>:8090`，首次填 token（`.env` 里的 `CONSOLE_TOKEN`）。
+
+| 页签 | 能做什么 |
+|---|---|
+| 概览 | Agent 一览、待审批、最近任务 |
+| Agents | 改角色提示词、默认模型（保存后写回 YAML 并热重载） |
+| 绑定 | 改某群绑哪个 Agent、模式、前缀路由 |
+| 任务 | 看历史任务与输出，可重跑 |
+| 审批 | 批准 / 拒绝（等同点飞书卡片） |
+| 记忆 | 搜索、新增、删除笔记 |
+| 流程 | 编辑 / 新建 / 删除工作流，直接运行 |
+
+> 编辑会重写 YAML 文件，**原有注释会丢失**；热重载不需要重启服务。
+
 ## 部署（服务器）
 
 ```bash
 # 本地打包（排除 node_modules / dist / .data）
-tar czf /tmp/nb.tgz --exclude node_modules --exclude dist --exclude .data .
+COPYFILE_DISABLE=1 tar czf /tmp/nb.tgz --exclude node_modules --exclude dist --exclude .data .
 
+# 注意：从包里取脚本执行，别用 current/ 里的旧脚本
+rm -rf /tmp/nbx && mkdir -p /tmp/nbx
+tar xzf /tmp/nb.tgz -C /tmp/nbx ./deploy/deploy.sh
 scp /tmp/nb.tgz ubuntu@10.130.86.57:/tmp/
-ssh ubuntu@10.130.86.57 'sudo bash /opt/nightboat/current/deploy/deploy.sh /tmp/nb.tgz'
+ssh ubuntu@10.130.86.57 'sudo bash /tmp/nbx/deploy/deploy.sh /tmp/nb.tgz'
 ```
 
 > **必须用 deploy.sh 发布。** systemd 的工作目录是 `/opt/nightboat/current`（指向
