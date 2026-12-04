@@ -1,0 +1,25 @@
+# 渠道绑定：同一个 Agent 可以挂多个渠道身份；同一个渠道身份默认取优先级最高的一条
+#
+# mode:
+#   dedicated 一个机器人只服务一个 Agent
+#   shared    同群多 Agent 共用一个机器人，靠消息前缀区分
+#   router    先由分诊 Agent 接住，再转给合适的 Agent
+
+bindings:
+  - id: cloth-dev-group
+    channel: feishu
+    channelKey:
+      appId: cli_a5ba198b7438500b
+      chatId: oc_31dfc448b99d5569cc88b330d7358611
+    agentId: dev-assistant
+    mode: dedicated
+    priority: 100
+
+  - id: hm-analysis-group
+    channel: feishu
+    channelKey:
+      appId: cli_a5ba198b7438500b
+      chatId: oc_e22bf96e9ecb51760329a8ded76dfb65
+    agentId: product-analyst
+    mode: dedicated
+    priority: 100

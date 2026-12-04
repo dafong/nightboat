@@ -1,0 +1,41 @@
+# 模型注册表：Agent 通过 models.allow 引用这里的 id
+# tiers 用于按任务类型挑选（fast/cheap/strong/vision/long-context）
+
+models:
+  - id: flash
+    displayName: DeepSeek V4 Flash
+    route: gateway
+    model: deepseek/deepseek-v4-flash
+    tiers: [fast, cheap]
+    context: 262144
+    costIn: 0.5
+    costOut: 1.5
+
+  - id: pro
+    displayName: DeepSeek V4 Pro
+    route: gateway
+    model: deepseek/deepseek-v4-pro
+    tiers: [strong]
+    context: 262144
+    costIn: 2
+    costOut: 8
+
+  - id: claude
+    displayName: Claude Sonnet 5.5
+    route: gateway
+    model: anthropic/claude-sonnet-5-5
+    tiers: [strong, vision]
+    context: 200000
+    vision: true
+    costIn: 3
+    costOut: 15
+
+  - id: gemini
+    displayName: Gemini 4 Hydrogen
+    route: gateway
+    model: gemini/gemini-4-hydrogen
+    tiers: [long-context, vision, cheap]
+    context: 1000000
+    vision: true
+    costIn: 0.3
+    costOut: 1.2

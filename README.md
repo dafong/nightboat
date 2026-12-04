@@ -1,6 +1,90 @@
 # Nightboat
 
-云端智能体平台：定义 Agent（能力组合）→ 绑定渠道身份 → 接需求 → 执行 → 人工把关 → 落地。
+云端智能体平台：**定义 Agent（一组能力的组合）→ 绑定渠道身份 → 接需求 → 执行 → 按需找人审批 → 落地**。
+Agent 之间通过能力注册表互相发现，缺什么能力就向拥有它的 Agent 发起请求。
 
-- 设计草案：[docs/platform-draft.md](docs/platform-draft.md)
-- 状态：草案阶段（v0.2）
+> 当前状态：M0 骨架（配置、注册表、执行器、任务存储、CLI）。飞书适配器与审批在后续里程碑。
+
+## 快速开始
+
+```bash
+npm install
+npm run build
+
+# 看有哪些 Agent、各自什么能力
+node dist/src/cli.js agents
+
+# 按能力找人（谁有 repo 能力、谁只能读、谁能发布）
+node dist/src/cli.js route repo --repo cloth-manager
+node dist/src/cli.js route repo --write
+node dist/src/cli.js route deploy
+
+# 跑一个任务（需要 dsh 与模型网关）
+DSH_BIN=/opt/echo-agent/dsh/node_modules/.bin/dsh \
+DSH_HOME_DIR=/opt/echo-agent/dsh-home \
+AGENT_API_KEY=sk-xxx \
+node dist/src/cli.js run --agent product-analyst "coat_task 是干什么的"
+```
+
+## 目录
+
+```
+config/
+  models.yaml    模型注册表（route / 字面量 / 能力档位 / 成本）
+  agents.yaml    Agent 定义（身份 + 能力 + 模型列表 + 策略）
+  bindings.yaml  渠道绑定（飞书 app × chat → agent）
+src/
+  config.ts      配置加载与交叉校验
+  registry.ts    绑定解析、能力路由、模型选择（纯逻辑，有单测）
+  store.ts       SQLite：任务 / 记忆 / 审计
+  executor.ts    dsh headless 调用（--json / --session-id / DSH_MODEL）
+  runtime.ts     工作区准备、执行、结果落库
+  cli.ts         命令行
+test/
+  registry.test.ts
+```
+
+## 核心概念
+
+| 概念 | 含义 |
+|---|---|
+| **Agent** | 身份（persona）+ 能力（capabilities）+ 模型列表 + 策略 |
+| **Capability** | 插件式的功能单元：`repo` / `deploy` / `memory` / `messaging` / `permission` / `workflow` / `knowledge` |
+| **Model Registry** | 模型先注册，Agent 绑一个 allow 列表 + prefer 规则，按任务类型选 |
+| **Binding** | `channel + channelKey → agent`，同一 Agent 可挂多个身份 |
+| **Task** | 一次执行：入队 → 执行 → 回答 / 待审批 / 失败 |
+
+## 配置示例
+
+```yaml
+# config/agents.yaml
+agents:
+  - id: product-analyst
+    name: 产品分析师
+    persona: 只读代码与数据，产出结论。
+    capabilities:
+      repo:    { repo: merge-reverse, mode: read, sparse: ReversedGames/.../v0.0.787 }
+      memory:  {}
+      messaging: {}
+    models:
+      default: flash
+      allow: [flash, pro, gemini]
+      prefer:
+        - when: { kind: long-context }
+          use: gemini
+```
+
+## 设计文档
+
+见 [docs/platform-draft.md](docs/platform-draft.md)。
+
+## 路线
+
+| 阶段 | 内容 |
+|---|---|
+| M0 ✅ | 配置 / 注册表 / 执行器 / 任务存储 / CLI |
+| M1 | 飞书适配器 + 渠道绑定生效 |
+| M2 | 记忆：block / note + 检索 |
+| M3 | Agent 互通：能力路由 + ask/handoff + 会话续跑 |
+| M4 | 审批：抽象 + 飞书卡片模板 + 限时授权 |
+| M5 | 工作流：定义 + 人工节点 + 超时 |

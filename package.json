@@ -1,0 +1,22 @@
+{
+  "name": "nightboat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "\u4e91\u7aef\u667a\u80fd\u4f53\u5e73\u53f0\uff1aAgent\uff08\u80fd\u529b\u7ec4\u5408\uff09+ \u6e20\u9053\u7ed1\u5b9a + \u5ba1\u6279 + \u8bb0\u5fc6",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "nb": "node dist/src/cli.js"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "yaml": "^2.6.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.3"
+  }
+}
