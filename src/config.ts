@@ -29,7 +29,11 @@ const repoCap = z.object({
   mode: z.enum(['read', 'write']).default('read'),
   sparse: z.string().nullish(),
 });
-const deployCap = z.object({ script: z.string().min(1) });
+const deployCap = z.object({
+  script: z.string().min(1),
+  /** 发布前在工作区执行的构建命令（可选） */
+  build: z.string().optional(),
+});
 
 const capabilitiesSchema = z
   .object({

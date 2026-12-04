@@ -8,6 +8,7 @@ import type { Runtime } from '../runtime.js';
 import type { Store, TaskRow } from '../store.js';
 import { approvalCard, taskCard, type CardTaskView } from './cards.js';
 import { decideApproval } from '../approval.js';
+import { publishTask } from '../publish.js';
 import { FeishuClient } from './client.js';
 
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -233,6 +234,16 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     }
 
     await deps.onApprovalDecided?.(value.id, value.decision === 'approve').catch(() => {});
+
+    // 发布类审批通过后直接执行发布
+    if (approval?.status === 'approved' && approval.capability === 'deploy' && approval.task_id) {
+      const task = await deps.store.getTask(approval.task_id);
+      if (task) {
+        const result = await publishTask({ store: deps.store, registry: deps.registry, log: deps.log }, task);
+        const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
+        if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
+      }
+    }
 
     if (approval?.status === 'approved' && approval.task_id) {
       const task = await deps.store.getTask(approval.task_id);

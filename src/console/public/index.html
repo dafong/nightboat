@@ -203,10 +203,21 @@ function viewTasks() {
     <div class="muted">${esc(selectedTask.agent_id)} · ${esc(selectedTask.model_used||'')} · ${fmt(selectedTask.created_at)}</div>
     <h4>输入</h4><pre>${esc(selectedTask.input)}</pre>
     <h4>输出</h4><pre>${esc(selectedTask.summary || selectedTask.error || '（无）')}</pre>
-    <div class="row" style="margin-top:10px"><button class="btn primary" onclick="rerun(${selectedTask.id})">重跑</button></div>` : ''}</div>`;
+    <div class="row" style="margin-top:10px">
+      <button class="btn primary" onclick="rerun(${selectedTask.id})">重跑</button>
+      <button class="btn ok" onclick="publishTask(${selectedTask.id})">发布</button>
+    </div>` : ''}</div>`;
 }
 
 function showTask(id) { selectedTask = state.tasks.find(t => t.id === id) || null; render(); }
+async function publishTask(id) {
+  if (!confirm('发布会提交、推送并执行部署脚本，确定？')) return;
+  try {
+    const r = await api('/api/tasks/' + id + '/publish', { method:'POST' });
+    alert(r.message || (r.ok ? '已发布' : '未发布'));
+    await refresh();
+  } catch (e) { alert('失败：' + e.message); }
+}
 async function rerun(id) {
   if (!confirm('重跑会新建一个任务，继续吗？')) return;
   try { const r = await api('/api/tasks/' + id + '/rerun', { method:'POST' }); alert('已执行：' + r.status); await refresh(); }

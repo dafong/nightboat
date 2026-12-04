@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { saveConfig } from '../config.js';
 import { decideApproval } from '../approval.js';
 import { onApprovalDecided, startRun } from '../workflow.js';
+import { publishTask, requestDeployApproval } from '../publish.js';
 import type { Registry } from '../registry.js';
 import type { Runtime } from '../runtime.js';
 import type { Store } from '../store.js';
@@ -167,6 +168,29 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           channelKey: '',
         });
         json(res, 200, { ok: outcome.status !== 'failed', status: outcome.status, text: outcome.text });
+        return;
+      }
+
+      // ---- 发布 ----
+      if (req.method === 'POST' && parts[1] === 'tasks' && parts[2] && parts[3] === 'publish') {
+        const task = await store.getTask(Number(parts[2]));
+        if (!task) {
+          json(res, 404, { error: 'task not found' });
+          return;
+        }
+        const agent = registry.agent(task.agent_id);
+        if (!agent) {
+          json(res, 404, { error: 'agent not found' });
+          return;
+        }
+        const deps = { store, registry, log };
+        const approval = await requestDeployApproval(deps, task, agent);
+        if (approval) {
+          json(res, 200, { ok: false, needsApproval: true, approvalId: approval.id, message: `需要审批 #${approval.id}` });
+          return;
+        }
+        const result = await publishTask(deps, task);
+        json(res, 200, result);
         return;
       }
 

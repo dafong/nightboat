@@ -14,6 +14,7 @@ agents:
         mode: write
       deploy:
         script: /opt/cloth-manager/bin/deploy.sh
+        build: pnpm install --frozen-lockfile --prod=false && pnpm build
       memory: {}
       messaging: {}
     models:
@@ -29,7 +30,7 @@ agents:
       taskTimeoutMin: 20
       permissionMode: workspace-write
       # 写仓库前需要人工批准，批准后获得 8 小时限时授权
-      requireApproval: ['repo:write']
+      requireApproval: ['repo:write', 'deploy']
 
   - id: product-analyst
     name: 产品分析师

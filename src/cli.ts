@@ -16,6 +16,7 @@ import { Runtime } from './runtime.js';
 import { askAgent, MAX_DEPTH } from './messaging.js';
 import { decideApproval } from './approval.js';
 import { advanceRun, findWorkflow, onApprovalDecided, startRun } from './workflow.js';
+import { publishTask, requestDeployApproval } from './publish.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -95,7 +96,8 @@ async function main(): Promise<void> {
   nb recall "关键词" [--owner] [--tags]   检索记忆（笔记区自动索引）
   nb approvals [--status pending]         列出审批
   nb approve <id> / nb deny <id>          批准 / 拒绝（--by 指定审批人）
-  nb flow list|run|status|resume           固定流程`);
+  nb flow list|run|status|resume           固定流程
+  nb publish <任务id>                      提交 + 推送 + 部署（需 deploy 授权）`);
     return;
   }
 
@@ -244,6 +246,28 @@ async function main(): Promise<void> {
     }
     console.log(`#${id} 已${command === 'approve' ? '批准' : '拒绝'}`);
     return;
+  }
+
+  if (command === 'publish') {
+    const id = Number(positional[1]);
+    if (!id) throw new Error('用法: nb publish <任务id>');
+    const { store, registry } = await context();
+    const task = await store.getTask(id);
+    if (!task) throw new Error(`任务不存在: ${id}`);
+    const agent = registry.agent(task.agent_id);
+    if (!agent) throw new Error(`未注册的 Agent: ${task.agent_id}`);
+
+    const deps = { store, registry, log };
+    const approval = await requestDeployApproval(deps, task, agent);
+    if (approval) {
+      console.log(`需要审批：#${approval.id}（批准后重新执行 nb publish ${id}）`);
+      await store.close();
+      return;
+    }
+    const result = await publishTask(deps, task);
+    console.log(result.message);
+    await store.close();
+    process.exit(result.ok ? 0 : 1);
   }
 
   if (command === 'ask') {
