@@ -54,6 +54,18 @@
   .nav button.on .ico { color: #d9b877; }
   .nav .ico { width: 14px; height: 14px; flex: none; opacity: .9; }
   .nav .count { margin-left: auto; font: 11px/1 var(--mono); color: #d9b877; background: #3a3122; padding: 3px 6px; border-radius: 3px; }
+  .nav-group { margin-top: 6px; }
+  .nav-group > .group-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; color: #7f8a81; font-size: 11.5px; letter-spacing: .12em; padding: 7px 10px 5px; text-align: left; }
+  .nav-group > .group-head:hover { color: #c9d1ca; }
+  .nav-group > .group-head .chev { width: 10px; height: 10px; transition: transform .15s ease; opacity: .7; }
+  .nav-group.closed > .group-head .chev { transform: rotate(-90deg); }
+  .nav-group.closed .nav-children { display: none; }
+  .nav-children { display: flex; flex-direction: column; gap: 1px; }
+  .nav-children button { padding-left: 30px; font-size: 12.5px; }
+  .nav-children .ico { opacity: .55; width: 12px; height: 12px; }
+  .nav-children .dotmark { width: 10px; display: flex; justify-content: center; }
+  .nav-children .dotmark i { width: 4px; height: 4px; border-radius: 50%; background: #5f6a62; }
+  .nav-children button.on .dotmark i { background: #d9b877; }
   .rail-foot { margin-top: auto; padding: 12px 20px 0; border-top: 1px solid #2a312c; font-size: 11.5px; color: #6f7a72; display: grid; gap: 6px; }
   .rail-foot .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
   .rail-foot .dot.off { background: #8a5a2f; }
@@ -286,7 +298,7 @@ const ICONS = {
 const qpToken = new URLSearchParams(location.search).get('token');
 if (qpToken) localStorage.setItem('nb_token', qpToken);
 let token = localStorage.getItem('nb_token') || '';
-let state = { agents: [], agentConfigs: [], identities: [], executions: [], models: [], bindings: [], capabilities: [], tasks: [], approvals: [], notes: [], workflows: [] };
+let state = { agents: [], agentConfigs: [], identities: [], executions: [], models: [], providers: [], bindings: [], capabilities: [], tasks: [], approvals: [], notes: [], workflows: [], modelFilter: null };
 let page = (location.hash || '#agents').slice(1);
 let loaded = false;
 let wizard = null;
@@ -318,16 +330,59 @@ const STATUS = {
 };
 const status = (s) => { const [k, label] = STATUS[s] || ['', s || '—']; return `<span class="status ${k}"><i></i>${esc(label)}</span>`; };
 
+const NAV_GROUPS = [
+  { id: 'config', label: '配置', children: [
+    ['capabilities', '能力'], ['identities', '身份'], ['executions', '执行模式'], ['channels', '渠道'],
+  ]},
+  { id: 'models', label: '模型' },
+  { id: 'run', label: '运行', children: [
+    ['tasks', '任务'], ['approvals', '审批'], ['memory', '记忆'], ['flows', '流程'],
+  ]},
+];
+let closedGroups = new Set(JSON.parse(localStorage.getItem('nb_nav_closed') || '[]'));
+function toggleGroup(id) {
+  if (closedGroups.has(id)) closedGroups.delete(id); else closedGroups.add(id);
+  localStorage.setItem('nb_nav_closed', JSON.stringify([...closedGroups]));
+  renderNav();
+}
+function leafButton(id, label, extra = '') {
+  return `<button class="${id === page ? 'on' : ''}" onclick="go('${id}')">
+    <span class="dotmark"><i></i></span><span>${label}</span>${extra}</button>`;
+}
 function renderNav() {
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
-  $('nav').innerHTML = PAGES.map(([id, label]) => {
-    const n = id === 'approvals' && pending ? `<span class="count">${pending}</span>` : '';
-    return `<button class="${id === page ? 'on' : ''}" onclick="go('${id}')">
-      <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[id] || ''}"/></svg>
-      <span>${label}</span>${n}</button>`;
-  }).join('');
+  const providers = state.providers || [];
+  const modelActive = page === 'models';
+  const group = (id, label, childrenHtml, active = false) => `
+    <div class="nav-group ${closedGroups.has(id) ? 'closed' : ''}">
+      <button class="group-head" onclick="toggleGroup('${id}')">
+        <svg class="chev" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4l3 3 3-3"/></svg>
+        <span>${label}</span>
+      </button>
+      <div class="nav-children">${childrenHtml}</div>
+    </div>`;
+
+  $('nav').innerHTML = `
+    <button class="${page === 'agents' ? 'on' : ''}" onclick="go('agents')">
+      <svg class="ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS.agents}"/></svg>
+      <span>Agents</span></button>
+    ${group('config', '配置', NAV_GROUPS[0].children.map(([id, label]) => leafButton(id, label)).join(''))}
+    ${group('models', '模型',
+      leafButton('models', '全部模型', modelActive && !state.modelFilter ? '' : '') +
+      providers.map((p) => `<button class="${modelActive && state.modelFilter === p.id ? 'on' : ''}" onclick="goModels('${esc(p.id)}')">
+        <span class="dotmark"><i></i></span><span>${esc(p.name)}</span>
+        <span class="count">${state.models.filter((m) => m.provider === p.id).length}</span></button>`).join(''),
+      true)}
+    ${group('run', '运行', [
+      leafButton('tasks', '任务'),
+      leafButton('approvals', '审批', pending ? `<span class="count">${pending}</span>` : ''),
+      leafButton('memory', '记忆'), leafButton('flows', '流程'),
+    ].join(''))}
+  `;
 }
-function go(id) { page = id; location.hash = id; wizard = null; render(); }
+function goModels(providerId) { state.modelFilter = providerId; page = 'models'; location.hash = 'models'; render(); }
+
+function go(id) { page = id; location.hash = id; wizard = null; if (id !== 'models') state.modelFilter = null; render(); }
 function setSub(text) { $('page-title').textContent = (PAGES.find((p) => p[0] === page) || ['', ''])[1]; $('page-sub').textContent = text ?? SUBS[page] ?? ''; }
 
 async function refresh() {
@@ -630,7 +685,10 @@ async function removeIdentity(id) {
 const providerName = (id) => (state.providers.find((p) => p.id === id) || {}).name || id;
 
 function viewModels() {
-  setSub(`${state.providers.length} 个接入点 · ${state.models.length} 个模型`);
+  const filter = state.modelFilter;
+  const shown = filter ? state.models.filter((m) => m.provider === filter) : state.models;
+  const filterName = filter ? (state.providers.find((p) => p.id === filter) || {}).name || filter : null;
+  setSub(filterName ? `${filterName} · ${shown.length} 个模型` : `${state.providers.length} 个接入点 · ${state.models.length} 个模型`);
   $('main').innerHTML = `
     <div class="row" style="margin-bottom:10px">
       <h2 class="sec" style="margin:0">接入点</h2><div class="grow"></div>
@@ -657,7 +715,7 @@ function viewModels() {
     </div>
     <div id="models-table" class="table-wrap"><table>
       <thead><tr><th>模型</th><th>接入点</th><th class="hide-sm">API 名称</th><th class="hide-sm">上下文</th><th class="right">操作</th></tr></thead><tbody>
-      ${state.models.map((m) => `<tr>
+      ${shown.map((m) => `<tr>
         <td><div class="cell-main">${esc(m.displayName || m.id)}</div><div class="cell-sub mono">${esc(m.id)}</div></td>
         <td>${esc(providerName(m.provider))}</td>
         <td class="mono muted hide-sm">${esc(m.model)}</td>
