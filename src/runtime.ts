@@ -33,6 +33,8 @@ export interface TaskRequest {
   sourceKey?: string;
   /** 直接指定工作目录，跳过 clone（本地试跑用） */
   cwdOverride?: string;
+  /** 任务建好后立刻回调，便于渠道先发回执卡片 */
+  onTask?: (task: TaskRow) => void;
 }
 
 export interface TaskOutcome {
@@ -123,6 +125,7 @@ export class Runtime {
       model: model.id,
     });
 
+    request.onTask?.(task);
     const cwd = request.cwdOverride ?? (await this.prepareWorkspace(agent, task.id));
     await this.deps.store.updateTask(task.id, { status: 'running', workspace: cwd });
 

@@ -1,25 +1,27 @@
-# 渠道绑定：同一个 Agent 可以挂多个渠道身份；同一个渠道身份默认取优先级最高的一条
+# 渠道绑定：同一个 Agent 可以挂多个渠道身份；同一个渠道身份按 priority 取最高的一条
 #
 # mode:
 #   dedicated 一个机器人只服务一个 Agent
-#   shared    同群多 Agent 共用一个机器人，靠消息前缀区分
+#   shared    同群多 Agent 共用一个机器人，靠前缀区分
 #   router    先由分诊 Agent 接住，再转给合适的 Agent
 
 bindings:
-  - id: cloth-dev-group
+  # Friday · 待绑定：把机器人加进群后，从日志里拿 chat_id 替换下面的占位符
+  - id: friday-pending
     channel: feishu
     channelKey:
-      appId: cli_a5ba198b7438500b
-      chatId: oc_31dfc448b99d5569cc88b330d7358611
-    agentId: dev-assistant
-    mode: dedicated
-    priority: 100
-
-  - id: hm-analysis-group
-    channel: feishu
-    channelKey:
-      appId: cli_a5ba198b7438500b
-      chatId: oc_e22bf96e9ecb51760329a8ded76dfb65
+      appId: cli_a926a266b9b8dbd6
+      chatId: oc_PLACEHOLDER
     agentId: product-analyst
     mode: dedicated
     priority: 100
+
+  # 示例：同一个机器人在另一个群指向开发助理
+  # - id: friday-dev
+  #   channel: feishu
+  #   channelKey:
+  #     appId: cli_a926a266b9b8dbd6
+  #     chatId: oc_xxxxxxxx
+  #   agentId: dev-assistant
+  #   mode: dedicated
+  #   priority: 100

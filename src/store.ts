@@ -79,6 +79,7 @@ export interface Store {
   }): Promise<TaskRow>;
   updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace'>>): Promise<void>;
   getTask(id: number): Promise<TaskRow | null>;
+  findBySource(channel: string, channelKey: string, sourceKey: string): Promise<TaskRow | null>;
   /** 重启后把 running 放回队列 */
   requeueInterrupted(): Promise<number>;
   audit(entry: { actorType: string; actorId: string; action: string; entity?: string; entityId?: string; detail?: unknown }): Promise<void>;
@@ -117,6 +118,13 @@ export function openStore(file: string): Store {
     },
     async getTask(id) {
       const res = await db.execute({ sql: 'select * from tasks where id = ?', args: [id] });
+      return (res.rows[0] as unknown as TaskRow) ?? null;
+    },
+    async findBySource(channel, channelKey, sourceKey) {
+      const res = await db.execute({
+        sql: 'select * from tasks where channel = ? and channel_key = ? and source_key = ? limit 1',
+        args: [channel, channelKey, sourceKey],
+      });
       return (res.rows[0] as unknown as TaskRow) ?? null;
     },
     async requeueInterrupted() {
