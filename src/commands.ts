@@ -9,14 +9,9 @@ export interface CommandMatch {
   args: string;
 }
 
-/** 当前 Agent 能用的指令：公共 + 专属；同名触发词由专属覆盖 */
-export function commandsForAgent(config: PlatformConfig, agent: AgentDef): CommandDef[] {
-  const usable = (c: CommandDef) => !c.requires || c.requires in agent.capabilities;
-  const shared = config.commands.filter((c) => c.scope === 'shared' && usable(c));
-  const own = config.commands.filter((c) => c.scope === 'agent' && c.agent === agent.id && usable(c));
-
-  const overridden = new Set(own.flatMap((c) => c.triggers.map((t) => t.toLowerCase())));
-  return [...own, ...shared.filter((c) => !c.triggers.some((t) => overridden.has(t.toLowerCase())))];
+/** 当前 Agent 生效的指令：勾选的公共指令 + 私有指令，再按能力过滤 */
+export function commandsForAgent(_config: PlatformConfig, agent: AgentDef): CommandDef[] {
+  return agent.commands.filter((c) => !c.requires || c.requires in agent.capabilities);
 }
 
 /** 整条消息匹配触发词；触发词后面可以跟参数（空格或 #N） */

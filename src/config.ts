@@ -78,6 +78,24 @@ export type CapabilityName = keyof Capabilities & string;
 const taskKindSchema = z.enum(['explore', 'edit', 'verify', 'vision', 'long-context']);
 export type TaskKind = z.infer<typeof taskKindSchema>;
 
+const commandSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default(''),
+  description: z.string().default(''),
+  kind: z.enum(['builtin', 'prompt']).default('builtin'),
+  /** builtin 时对应代码里的 handler 名 */
+  handler: z.string().nullish(),
+  /** 触发词；匹配时整条消息等于它，或它后面跟参数 */
+  triggers: z.array(z.string().min(1)).min(1),
+  /** 需要的能力；勾选了但没有能力时自动隐藏 */
+  requires: z.string().nullish(),
+  /** 触发后是否需要签批 */
+  approval: z.string().nullish(),
+  /** prompt 类指令的模板，{args} 会被替换 */
+  prompt: z.string().nullish(),
+});
+export type CommandDef = z.infer<typeof commandSchema>;
+
 const agentSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -86,6 +104,10 @@ const agentSchema = z.object({
   identity: z.string().min(1),
   /** 引用 executions.yaml */
   execution: z.string().min(1),
+  /** 勾选的公共指令 id */
+  commands: z.array(z.string()).default([]),
+  /** 该 Agent 私有的指令（归 Agent 自己所有） */
+  privateCommands: z.array(commandSchema).default([]),
 });
 export type AgentConfig = z.infer<typeof agentSchema>;
 
@@ -107,26 +129,7 @@ export type AnswerProfile = z.infer<typeof answerSchema>;
  * 指令：一个触发词对应一件具体的事。
  * builtin = 平台动作（handler 在代码里）；prompt = 展开成任务模板。
  */
-const commandSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().default(''),
-  description: z.string().default(''),
-  kind: z.enum(['builtin', 'prompt']).default('builtin'),
-  /** builtin 时对应代码里的 handler 名 */
-  handler: z.string().nullish(),
-  /** 触发词；匹配时整条消息等于它，或它后面跟参数 */
-  triggers: z.array(z.string().min(1)).min(1),
-  /** shared 所有 Agent 可用；agent 仅指定 Agent 可用（同名覆盖 shared） */
-  scope: z.enum(['shared', 'agent']).default('shared'),
-  agent: z.string().nullish(),
-  /** 需要的能力，没有就不出现在帮助里 */
-  requires: z.string().nullish(),
-  /** 触发后是否需要签批 */
-  approval: z.string().nullish(),
-  /** prompt 类指令的模板，{args} 会被替换 */
-  prompt: z.string().nullish(),
-});
-export type CommandDef = z.infer<typeof commandSchema>;
+
 
 const identitySchema = z.object({
   id: z.string().min(1),
@@ -172,6 +175,8 @@ export interface AgentDef {
   persona: string;
   capabilities: Capabilities;
   answer: AnswerProfile;
+  /** 生效的指令：勾选的公共指令 + 私有指令 */
+  commands: CommandDef[];
   models: ExecutionDef['models'];
   policy: Pick<ExecutionDef, 'concurrency' | 'taskTimeoutMin' | 'permissionMode' | 'requireApproval'>;
   harness: ExecutionDef['harness'];
@@ -330,6 +335,10 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
       persona: identity.persona,
       capabilities: identity.capabilities,
       answer: identity.answer,
+      commands: [
+        ...commands.data.filter((c) => agent.commands.includes(c.id)),
+        ...agent.privateCommands,
+      ],
       models: execution.models,
       harness: execution.harness,
       policy: {
@@ -343,15 +352,27 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
 
   const agentIds = new Set(expanded.map((a) => a.id));
 
-  for (const command of commands.data) {
+  const sharedCommandIds = new Set(commands.data.map((c) => c.id));
+  const checkCommand = (command: CommandDef, where: string) => {
     if (command.kind === 'builtin' && !command.handler) {
-      throw new Error(`commands.yaml: ${command.id} 是 builtin，必须指定 handler`);
+      throw new Error(`${where}: 指令 ${command.id} 是 builtin，必须指定 handler`);
     }
     if (command.kind === 'prompt' && !command.prompt) {
-      throw new Error(`commands.yaml: ${command.id} 是 prompt，必须指定 prompt 模板`);
+      throw new Error(`${where}: 指令 ${command.id} 是 prompt，必须指定 prompt 模板`);
     }
-    if (command.scope === 'agent' && (!command.agent || !agentIds.has(command.agent))) {
-      throw new Error(`commands.yaml: ${command.id} 是专属指令，agent 必须指向已存在的 Agent`);
+  };
+  for (const command of commands.data) checkCommand(command, 'commands.yaml');
+  for (const ref of agentConfigs.data) {
+    for (const id of ref.commands) {
+      if (!sharedCommandIds.has(id)) {
+        throw new Error(`agents.yaml: ${ref.id} 勾选了不存在的公共指令 ${id}`);
+      }
+    }
+    for (const command of ref.privateCommands) {
+      checkCommand(command, `agents.yaml(${ref.id})`);
+      if (sharedCommandIds.has(command.id)) {
+        throw new Error(`agents.yaml: ${ref.id} 的私有指令 ${command.id} 与公共指令重名`);
+      }
     }
   }
 

@@ -1,6 +1,6 @@
 # 指令：一个触发词对应一件具体的事。
 # builtin = 平台动作（handler 在代码里）；prompt = 展开成任务模板。
-# scope: shared 所有 Agent 可用；agent 仅指定 Agent 可用，同名触发词由专属覆盖公共。
+# 公共指令归平台；Agent 在 agents.yaml 里勾选自己要用哪些，私有指令也在 Agent 上配置。
 commands:
   - id: help
     name: 帮助
@@ -8,7 +8,6 @@ commands:
     kind: builtin
     handler: help
     triggers: [help, 帮助, "?"]
-    scope: shared
 
   - id: deploy
     name: 发布
@@ -16,7 +15,6 @@ commands:
     kind: builtin
     handler: publish
     triggers: [部署, deploy]
-    scope: shared
     requires: deploy
     approval: deploy
 
@@ -26,7 +24,6 @@ commands:
     kind: builtin
     handler: approve
     triggers: [批准, approve]
-    scope: shared
 
   - id: reject
     name: 驳回
@@ -34,4 +31,3 @@ commands:
     kind: builtin
     handler: reject
     triggers: [驳回, 拒绝, reject]
-    scope: shared

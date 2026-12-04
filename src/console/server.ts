@@ -149,7 +149,7 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           bindings: config.bindings,
           workflows: config.workflows,
           capabilities: Object.entries(CAPABILITY_SPECS).map(([id, spec]) => ({ id, ...spec, usedBy: usage(id) })),
-          commands: registry.config.commands,
+          commands: config.commands,
           builtinHandlers: ['help', 'publish', 'approve', 'reject'],
           tasks: await store.listTasks(30),
           approvals: await store.listApprovals(),
@@ -182,7 +182,15 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           json(res, 400, { error: `执行模式 ${execution} 不存在` });
           return;
         }
-        config.agentConfigs.push({ id, name, description: String(body.description ?? ''), identity, execution });
+        config.agentConfigs.push({
+          id,
+          name,
+          description: String(body.description ?? ''),
+          identity,
+          execution,
+          commands: Array.isArray(body.commands) ? body.commands.map(String) : [],
+          privateCommands: [],
+        });
         persist();
         json(res, 200, { ok: true, id });
         return;
@@ -426,6 +434,20 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
             return;
           }
           ref.execution = body.execution;
+        }
+        if (Array.isArray(body.commands)) ref.commands = body.commands.map(String);
+        if (Array.isArray(body.privateCommands)) {
+          ref.privateCommands = body.privateCommands.map((c: Record<string, unknown>) => ({
+            id: String(c.id ?? ''),
+            name: String(c.name ?? ''),
+            description: String(c.description ?? ''),
+            kind: c.kind === 'prompt' ? 'prompt' : 'builtin',
+            handler: c.handler ? String(c.handler) : null,
+            triggers: Array.isArray(c.triggers) ? c.triggers.map(String) : [],
+            requires: c.requires ? String(c.requires) : null,
+            approval: c.approval ? String(c.approval) : null,
+            prompt: c.prompt ? String(c.prompt) : null,
+          })) as never;
         }
         persist();
         json(res, 200, { ok: true, agent: registry.config.agents.find((a) => a.id === parts[2]) });

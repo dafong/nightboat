@@ -6,9 +6,13 @@ agents:
     description: 持有 cloth-manager，负责需求开发与发布
     identity: dev
     execution: standard-dev
+    commands: [help, deploy, approve, reject]
+    privateCommands: []
 
   - id: product-analyst
     name: 产品分析师
     description: 只读分析 merge-reverse，产出结论
     identity: analyst
     execution: read-analysis
+    commands: [help, deploy, approve, reject]
+    privateCommands: []

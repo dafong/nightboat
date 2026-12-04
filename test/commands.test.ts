@@ -8,18 +8,16 @@ const cmd = (partial: Partial<CommandDef> & { id: string; triggers: string[] }):
   description: '',
   kind: 'builtin',
   handler: 'help',
-  scope: 'shared',
-  agent: null,
   requires: null,
   approval: null,
   prompt: null,
   ...partial,
 });
 
-const agent = (id: string, caps: Record<string, unknown> = {}): AgentDef =>
-  ({ id, capabilities: caps } as unknown as AgentDef);
+const agent = (commands: CommandDef[], caps: Record<string, unknown> = {}): AgentDef =>
+  ({ id: 'a', capabilities: caps, commands } as unknown as AgentDef);
 
-const config = (commands: CommandDef[]): PlatformConfig => ({ commands } as unknown as PlatformConfig);
+const config = {} as PlatformConfig;
 
 test('精确匹配与带参数匹配', () => {
   const commands = [cmd({ id: 'deploy', triggers: ['部署', 'deploy'] })];
@@ -37,21 +35,19 @@ test('prompt 指令支持斜杠前缀和参数', () => {
 });
 
 test('能力过滤：没有 deploy 能力看不到发布指令', () => {
-  const commands = [cmd({ id: 'deploy', triggers: ['部署'], requires: 'deploy' }), cmd({ id: 'help', triggers: ['help'] })];
-  const noDeploy = commandsForAgent(config(commands), agent('a', { memory: {} }));
-  assert.deepEqual(noDeploy.map((c) => c.id), ['help']);
-  const withDeploy = commandsForAgent(config(commands), agent('a', { deploy: {} }));
-  assert.deepEqual(withDeploy.map((c) => c.id).sort(), ['deploy', 'help']);
+  const deploy = cmd({ id: 'deploy', triggers: ['部署'], requires: 'deploy' });
+  const help = cmd({ id: 'help', triggers: ['help'] });
+  assert.deepEqual(commandsForAgent(config, agent([deploy, help], { memory: {} })).map((c) => c.id), ['help']);
+  assert.deepEqual(
+    commandsForAgent(config, agent([deploy, help], { deploy: {}, memory: {} })).map((c) => c.id).sort(),
+    ['deploy', 'help'],
+  );
 });
 
-test('Agent 专属指令覆盖同名公共指令', () => {
-  const shared = cmd({ id: 'deploy-shared', triggers: ['部署'], scope: 'shared' });
-  const own = cmd({ id: 'deploy-own', triggers: ['部署'], scope: 'agent', agent: 'a' });
-  const other = cmd({ id: 'deploy-other', triggers: ['部署'], scope: 'agent', agent: 'b' });
-  const list = commandsForAgent(config([shared, own, other]), agent('a'));
-  assert.equal(list.some((c) => c.id === 'deploy-own'), true);
-  assert.equal(list.some((c) => c.id === 'deploy-shared'), false);
-  assert.equal(list.some((c) => c.id === 'deploy-other'), false);
+test('生效指令 = 勾选的公共 + 私有，顺序保持', () => {
+  const shared = cmd({ id: 'help', triggers: ['help'] });
+  const own = cmd({ id: 'review', kind: 'prompt', prompt: '审查 {args}', triggers: ['/review'] });
+  assert.deepEqual(commandsForAgent(config, agent([shared, own])).map((c) => c.id), ['help', 'review']);
 });
 
 test('帮助文本从配置生成', () => {

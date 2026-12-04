@@ -190,6 +190,10 @@
   .split .list .item .s { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
   .split .detail { overflow: auto; padding: 22px 26px 60px; }
 
+  /* 标签 */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; background: var(--surface, #fff); white-space: nowrap; }
+
   /* 开关 */
   .switch { position: relative; display: inline-block; width: 30px; height: 17px; flex: none; }
   .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
@@ -461,10 +465,13 @@ function openAgent(id) {
       </div>
     </div>
     <div>
+      <div class="muted" style="margin-bottom:6px">指令</div>
+      <div class="chips">${(a.commands || []).filter((c) => !c.requires || (a.capabilities || {})[c.requires]).map((c) => `<span class="chip mono" title="${esc(c.description || '')}">${esc(c.triggers[0])}</span>`).join('') || '<span class="muted">没有可用指令，点编辑去勾选</span>'}</div>
+    </div>
+    <div>
       <div class="muted" style="margin-bottom:6px">harness</div>
       <pre class="block">${esc(JSON.stringify({ harness: exec ? exec.harness : a.harness, models: a.models, policy: a.policy }, null, 2))}</pre>
     </div>
-    <div>
       <div class="row"><div class="muted">渠道</div><div class="grow"></div></div>
       ${channels.length ? channels.map((b) => `<div class="todo"><div><div class="who mono">${esc(b.channelKey.chatId)}</div><div class="what">${esc(b.id)} · ${esc(b.channelKey.appId)}</div></div>
         <div class="acts"><button class="btn sm" onclick="unbind('${esc(b.id)}')">解绑</button></div></div>`).join('') : `<div class="muted">还没有绑定渠道，它无法从群或接口接活</div>`}
@@ -554,14 +561,30 @@ async function createAgent() {
     closeDrawer(); wizard = null; await refresh();
   } catch (e) { toast('创建失败：' + e.message); }
 }
+let privateDraft = [];
 function editAgent(id) {
   const a = state.agents.find((x) => x.id === id);
   if (!a) return;
+  const ref = (state.agentConfigs || []).find((x) => x.id === id);
+  privateDraft = JSON.parse(JSON.stringify(ref?.privateCommands || []));
   $('drawer-title').textContent = `编辑 ${a.id}`;
   $('drawer-body').innerHTML = `
     <label class="field"><span>id（不可修改）</span><input class="mono" value="${esc(a.id)}" disabled /></label>
     <label class="field"><span>名称</span><input id="a-name" value="${esc(a.name)}" /></label>
     <label class="field"><span>简介</span><input id="a-desc" value="${esc(a.description || '')}" placeholder="一句话说明它负责什么" /></label>
+    <div>
+      <div class="muted" style="margin-bottom:6px">公共指令（勾选后可用）</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-bottom:12px">
+        ${(state.commands || []).map((c) => {
+          const on = (ref?.commands || []).includes(c.id);
+          return `<label class="row" style="gap:6px;font-size:12px"><input type="checkbox" style="width:auto" data-shared="${esc(c.id)}" ${on ? 'checked' : ''} />
+            <span class="mono">${esc(c.triggers[0])}</span><span class="muted">${esc(c.name)}</span></label>`;
+        }).join('')}
+      </div>
+      <div class="row" style="margin-bottom:6px"><div class="muted">私有指令</div><div class="grow"></div>
+        <button class="btn sm" onclick="addPrivateCommand()">添加</button></div>
+      <div id="pc-rows"></div>
+    </div>
     <div class="row" style="gap:10px">
       <label class="field grow"><span>身份</span><select id="a-identity">
         ${state.identities.map((i) => `<option value="${esc(i.id)}" ${i.id === a.identityId ? 'selected' : ''}>${esc(i.name)} · ${esc(i.id)}</option>`).join('')}
@@ -573,14 +596,55 @@ function editAgent(id) {
   $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveAgentProfile('${esc(a.id)}')">保存</button>
     <div class="grow"></div><button class="btn ghost" onclick="openAgent('${esc(a.id)}')">取消</button>`;
   openDrawer();
+  renderPrivateRows();
+}
+
+function renderPrivateRows() {
+  const host = $('pc-rows');
+  if (!host) return;
+  host.innerHTML = privateDraft.map((c, i) => `
+    <div class="row" data-pc="${i}" style="gap:6px;margin-bottom:6px;align-items:flex-start">
+      <input class="mono" data-pc-field="id" value="${esc(c.id)}" placeholder="id" style="width:110px" />
+      <input class="mono" data-pc-field="triggers" value="${esc((c.triggers || []).join(', '))}" placeholder="触发词" style="width:130px" />
+      <select data-pc-field="kind" style="width:88px">
+        <option value="builtin" ${c.kind !== 'prompt' ? 'selected' : ''}>动作</option>
+        <option value="prompt" ${c.kind === 'prompt' ? 'selected' : ''}>模板</option>
+      </select>
+      <input data-pc-field="body" value="${esc(c.kind === 'prompt' ? (c.prompt || '') : (c.handler || ''))}" placeholder="handler 或模板（{args}）" style="flex:1" />
+      <button class="btn sm danger" onclick="privateDraft.splice(${i},1);renderPrivateRows()">删</button>
+    </div>`).join('') || '<div class="muted" style="font-size:12px">没有私有指令</div>';
+}
+
+function addPrivateCommand() {
+  privateDraft.push({ id: '', name: '', description: '', kind: 'prompt', handler: null, triggers: [], prompt: '' });
+  renderPrivateRows();
 }
 
 async function saveAgentProfile(id) {
+  const sharedChecked = [...document.querySelectorAll('[data-shared]')].filter((el) => el.checked).map((el) => el.dataset.shared);
+  const privateCommands = [...document.querySelectorAll('[data-pc]')].map((row) => {
+    const field = (name) => row.querySelector(`[data-pc-field="${name}"]`).value.trim();
+    const kind = field('kind');
+    const body = field('body');
+    return {
+      id: field('id'),
+      name: field('id'),
+      description: '',
+      kind,
+      triggers: field('triggers').split(/[,，]/).map((t) => t.trim()).filter(Boolean),
+      handler: kind === 'builtin' ? body : null,
+      prompt: kind === 'prompt' ? body : null,
+      requires: null,
+      approval: null,
+    };
+  }).filter((c) => c.id && c.triggers.length);
   const body = {
     name: $('a-name').value.trim(),
     description: $('a-desc').value.trim(),
     identity: $('a-identity').value,
     execution: $('a-execution').value,
+    commands: sharedChecked,
+    privateCommands,
   };
   if (!body.name) return toast('名称不能为空');
   try {
@@ -621,14 +685,13 @@ function viewCommands() {
       <span class="muted">命中即执行，不进入任务队列</span>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>指令</th><th>类型</th><th class="hide-sm">触发词</th><th>范围</th><th class="hide-sm">需要能力</th><th class="right">操作</th></tr></thead>
+      <thead><tr><th>指令</th><th>类型</th><th class="hide-sm">触发词</th><th class="hide-sm">需要能力</th><th class="right">操作</th></tr></thead>
       <tbody>
       ${state.commands.map((c) => `
         <tr class="click" onclick="openCommand('${esc(c.id)}')">
           <td><div class="cell-main">${esc(c.name || c.id)}</div><div class="cell-sub mono">${esc(c.id)}</div></td>
           <td class="mono">${c.kind === 'prompt' ? '模板' : '动作'}</td>
           <td class="mono hide-sm">${c.triggers.map((t) => esc(t)).join(' · ')}</td>
-          <td>${c.scope === 'shared' ? '公共' : `专属 · ${esc(c.agent || '')}`}</td>
           <td class="mono hide-sm">${c.requires ? esc(c.requires) : '—'}</td>
           <td class="right" style="white-space:nowrap">
             <button class="btn sm" onclick="event.stopPropagation();openCommand('${esc(c.id)}')">编辑</button>
@@ -656,13 +719,6 @@ function openCommand(id) {
       <label class="field grow" id="c-handler-wrap"><span>handler</span><select id="c-handler">
         ${(state.builtinHandlers || []).map((h) => `<option value="${esc(h)}" ${c?.handler === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
       </select></label>
-      <label class="field grow"><span>范围</span><select id="c-scope" onchange="commandScopeChanged()">
-        <option value="shared" ${c?.scope !== 'agent' ? 'selected' : ''}>公共</option>
-        <option value="agent" ${c?.scope === 'agent' ? 'selected' : ''}>Agent 专属</option>
-      </select></label>
-      <label class="field grow" id="c-agent-wrap" style="${c?.scope === 'agent' ? '' : 'display:none'}"><span>Agent</span><select id="c-agent">
-        ${state.agents.map((a) => `<option value="${esc(a.id)}" ${c?.agent === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
-      </select></label>
     </div>
     <div class="row" style="gap:10px">
       <label class="field grow"><span>需要能力（没有则不出现）</span><select id="c-requires">
@@ -683,10 +739,6 @@ function commandKindChanged() {
   $('c-handler-wrap').style.display = builtin ? '' : 'none';
   $('c-prompt-wrap').style.display = builtin ? 'none' : '';
 }
-function commandScopeChanged() {
-  $('c-agent-wrap').style.display = $('c-scope').value === 'agent' ? '' : 'none';
-}
-
 async function saveCommand(origId) {
   const body = {
     id: origId || $('c-id').value.trim(),
@@ -695,8 +747,6 @@ async function saveCommand(origId) {
     kind: $('c-kind').value,
     handler: $('c-handler').value,
     triggers: $('c-triggers').value,
-    scope: $('c-scope').value,
-    agent: $('c-agent').value,
     requires: $('c-requires').value,
     approval: $('c-approval').value.trim(),
     prompt: $('c-prompt').value,
