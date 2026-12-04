@@ -30,15 +30,8 @@ function shortInput(text: string, limit = 300): string {
 
 export function taskCard(view: CardTaskView): unknown {
   const status = STATUS[view.status];
+  // 标题里已有「Agent · 状态」，正文不再重复
   const elements: unknown[] = [
-    {
-      tag: 'div',
-      fields: [
-        { is_short: true, text: { tag: 'lark_md', content: `**Agent**\n${view.agentName}` } },
-        { is_short: true, text: { tag: 'lark_md', content: `**状态**\n${status.label}` } },
-      ],
-    },
-    { tag: 'hr' },
     { tag: 'div', text: { tag: 'lark_md', content: shortInput(view.input) } },
   ];
 
@@ -65,12 +58,11 @@ export function taskCard(view: CardTaskView): unknown {
       { tag: 'note', elements: [{ tag: 'plain_text', content: '发布需要发布审批；丢弃会删除这次的工作区。' }] },
     );
   }
-  if (status.note) {
-    elements.push({ tag: 'hr' }, { tag: 'note', elements: [{ tag: 'plain_text', content: status.note }] });
-  }
-  if (view.model) {
-    elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: `模型：${view.model}` }] });
-  }
+  // 底部一行小字：状态说明 + 模型
+  const footer = [status.note, view.taskId ? `#${view.taskId}` : '', view.model ? `模型：${view.model}` : '']
+    .filter(Boolean)
+    .join('  ·  ');
+  if (footer) elements.push({ tag: 'hr' }, { tag: 'note', elements: [{ tag: 'plain_text', content: footer }] });
 
   return {
     config: { wide_screen_mode: true, update_multi: true },
