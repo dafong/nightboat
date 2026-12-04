@@ -249,6 +249,11 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       if (!agent) return { toast: { type: 'warning', content: 'Agent 不存在' } };
       const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
 
+      // 已结束的任务不再接受发布/丢弃，避免重复执行
+      if ((value.action === 'publish' || value.action === 'discard') && task.status !== 'awaiting_approval') {
+        return { toast: { type: 'warning', content: `任务已是「${task.status}」，无需再次操作` } };
+      }
+
       if (value.action === 'publish') {
         const approval = await requestDeployApproval(
           { store: deps.store, registry: deps.registry, log: deps.log, onApprovalNeeded },
