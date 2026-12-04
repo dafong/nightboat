@@ -268,6 +268,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     'im.message.receive_v1': async (data: Parameters<typeof onMessage>[0]) => {
       await onMessage(data);
     },
+    // 长连接下卡片回调与事件走同一个 dispatcher（实测有效）
     'card.action.trigger': async (data: Parameters<typeof onCardAction>[0]) => onCardAction(data),
   });
 
