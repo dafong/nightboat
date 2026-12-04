@@ -136,7 +136,7 @@ function viewAgents() {
     <h3>${esc(a.name)} <span class="muted">${esc(a.id)}</span></h3>
     <div class="grid2">
       <div>
-        <label class="muted">角色提示词</label>
+        <label class="muted">角色提示词 · 每次任务前注入，决定它的行事风格与回答原则（不是打招呼的话）</label>
         <textarea id="persona-${esc(a.id)}">${esc(a.persona)}</textarea>
         <div class="row" style="margin-top:10px">
           <span class="muted">默认模型</span>
