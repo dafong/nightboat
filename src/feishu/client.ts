@@ -60,6 +60,17 @@ export class FeishuClient {
     });
   }
 
+  async sendCard(chatId: string, card: unknown): Promise<string | null> {
+    const token = await this.tenantToken();
+    const res = await fetch(`${BASE}/im/v1/messages?receive_id_type=chat_id`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ receive_id: chatId, msg_type: 'interactive', content: JSON.stringify(card) }),
+    });
+    const body = (await res.json()) as { data?: { message_id?: string } };
+    return body.data?.message_id ?? null;
+  }
+
   async sendText(chatId: string, text: string): Promise<void> {
     const token = await this.tenantToken();
     await fetch(`${BASE}/im/v1/messages?receive_id_type=chat_id`, {

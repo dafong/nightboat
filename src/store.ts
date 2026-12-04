@@ -36,6 +36,36 @@ create table if not exists memory_notes (
   unique(owner_agent, project, path)
 );
 
+create table if not exists grants (
+  id integer primary key autoincrement,
+  agent_id text not null,
+  capability text not null,
+  scope text not null default '*',
+  granted_by text,
+  expires_at integer,
+  created_at integer not null default (unixepoch())
+);
+create index if not exists grants_lookup on grants(agent_id, capability, scope);
+
+create table if not exists approvals (
+  id integer primary key autoincrement,
+  task_id integer,
+  agent_id text not null,
+  capability text not null,
+  scope text not null default '*',
+  subject text not null,
+  status text not null default 'pending',
+  approvers text,
+  channel text,
+  channel_key text,
+  card_message_id text,
+  decided_by text,
+  decided_at integer,
+  expires_at integer,
+  created_at integer not null default (unixepoch())
+);
+create index if not exists approvals_status on approvals(status, id);
+
 create table if not exists messages (
   id integer primary key autoincrement,
   from_agent text not null,
@@ -61,6 +91,30 @@ create table if not exists audit_log (
   at integer not null default (unixepoch())
 );
 `;
+
+export interface ApprovalRow {
+  id: number;
+  task_id: number | null;
+  agent_id: string;
+  capability: string;
+  scope: string;
+  subject: string;
+  status: string;
+  approvers: string | null;
+  channel: string | null;
+  channel_key: string | null;
+  card_message_id: string | null;
+  decided_by: string | null;
+  expires_at: number | null;
+}
+
+export interface GrantRow {
+  id: number;
+  agent_id: string;
+  capability: string;
+  scope: string;
+  expires_at: number | null;
+}
 
 export interface TaskRow {
   id: number;
@@ -97,6 +151,23 @@ export interface Store {
   /** 重启后把 running 放回队列 */
   requeueInterrupted(): Promise<number>;
   audit(entry: { actorType: string; actorId: string; action: string; entity?: string; entityId?: string; detail?: unknown }): Promise<void>;
+  createApproval(input: {
+    taskId: number | null;
+    agentId: string;
+    capability: string;
+    scope: string;
+    subject: string;
+    approvers: string | null;
+    channel: string | null;
+    channelKey: string | null;
+    ttlHours: number;
+  }): Promise<ApprovalRow>;
+  getApproval(id: number): Promise<ApprovalRow | null>;
+  setApprovalCard(id: number, cardMessageId: string): Promise<void>;
+  decideApproval(id: number, status: 'approved' | 'denied', by: string): Promise<void>;
+  listApprovals(status?: string): Promise<ApprovalRow[]>;
+  addGrant(input: { agentId: string; capability: string; scope: string; grantedBy: string; expiresAt: number | null }): Promise<void>;
+  activeGrant(agentId: string, capability: string, scope: string): Promise<GrantRow | null>;
   createMessage(input: { from: string; to: string; kind: string; correlationId: string; depth: number; payload: unknown }): Promise<void>;
   finishMessage(correlationId: string, status: string, reply: string): Promise<void>;
   saveNote(input: { owner: string; project?: string; path: string; content: string; tags?: string[] }): Promise<void>;
@@ -161,6 +232,56 @@ export function openStore(file: string): Store {
           entry.detail === undefined ? null : JSON.stringify(entry.detail),
         ],
       });
+    },
+    async createApproval(input) {
+      const res = await db.execute({
+        sql: `insert into approvals (task_id, agent_id, capability, scope, subject, approvers, channel, channel_key, expires_at)
+              values (?, ?, ?, ?, ?, ?, ?, ?, unixepoch() + ?) returning *`,
+        args: [
+          input.taskId,
+          input.agentId,
+          input.capability,
+          input.scope,
+          input.subject,
+          input.approvers,
+          input.channel,
+          input.channelKey,
+          input.ttlHours * 3600,
+        ],
+      });
+      return res.rows[0] as unknown as ApprovalRow;
+    },
+    async getApproval(id) {
+      const res = await db.execute({ sql: 'select * from approvals where id = ?', args: [id] });
+      return (res.rows[0] as unknown as ApprovalRow) ?? null;
+    },
+    async setApprovalCard(id, cardMessageId) {
+      await db.execute({ sql: 'update approvals set card_message_id = ? where id = ?', args: [cardMessageId, id] });
+    },
+    async decideApproval(id, status, by) {
+      await db.execute({
+        sql: 'update approvals set status = ?, decided_by = ?, decided_at = unixepoch() where id = ?',
+        args: [status, by, id],
+      });
+    },
+    async listApprovals(status) {
+      const res = status
+        ? await db.execute({ sql: 'select * from approvals where status = ? order by id desc limit 50', args: [status] })
+        : await db.execute('select * from approvals order by id desc limit 50');
+      return res.rows as unknown as ApprovalRow[];
+    },
+    async addGrant(input) {
+      await db.execute({
+        sql: 'insert into grants (agent_id, capability, scope, granted_by, expires_at) values (?, ?, ?, ?, ?)',
+        args: [input.agentId, input.capability, input.scope, input.grantedBy, input.expiresAt],
+      });
+    },
+    async activeGrant(agentId, capability, scope) {
+      const res = await db.execute({
+        sql: `select * from grants where agent_id = ? and capability = ? and scope = ? and (expires_at is null or expires_at > unixepoch()) order by id desc limit 1`,
+        args: [agentId, capability, scope],
+      });
+      return (res.rows[0] as unknown as GrantRow) ?? null;
     },
     async createMessage(input) {
       await db.execute({

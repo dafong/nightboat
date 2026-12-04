@@ -28,6 +28,8 @@ agents:
       concurrency: 1
       taskTimeoutMin: 20
       permissionMode: workspace-write
+      # 写仓库前需要人工批准，批准后获得 8 小时限时授权
+      requireApproval: ['repo:write']
 
   - id: product-analyst
     name: 产品分析师

@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import type { AgentDef, PlatformConfig, TaskKind } from './config.js';
 import { parseUseModel, runAgentTask, type ExecutorConfig, type RunResult } from './executor.js';
 import type { Registry } from './registry.js';
-import type { Store, TaskRow } from './store.js';
+import type { ApprovalRow, Store, TaskRow } from './store.js';
+import { approvalNeeds, hasGrant, requestApproval } from './approval.js';
 
 export interface RuntimeDeps {
   config: PlatformConfig;
@@ -22,6 +23,8 @@ export interface RuntimeDeps {
   /** 仓库名 → clone 地址；缺失时用空目录（本地试跑） */
   repoSources: Record<string, string>;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
+  /** 需要审批时，由渠道负责渲染并发出（返回卡片消息 id） */
+  onApprovalNeeded?: (approval: ApprovalRow) => Promise<string | null>;
 }
 
 export interface TaskRequest {
@@ -46,6 +49,8 @@ export interface TaskOutcome {
   text: string;
   modelUsed: string;
   exitCode?: number;
+  /** 等待审批时的审批单 id */
+  approvalId?: number;
 }
 
 function git(cwd: string, args: string[], timeout = 300_000): Promise<{ code: number; out: string }> {
@@ -95,7 +100,14 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
 }
 
 export class Runtime {
+  private approvalHandler?: (approval: ApprovalRow) => Promise<string | null>;
+
   constructor(private readonly deps: RuntimeDeps) {}
+
+  /** 渠道创建后注入：由它负责把审批单渲染成卡片并发出去 */
+  setApprovalHandler(fn: (approval: ApprovalRow) => Promise<string | null>): void {
+    this.approvalHandler = fn;
+  }
 
   /** 为任务准备工作区：有 repo 能力就 clone，否则用空目录 */
   private async prepareWorkspace(agent: AgentDef, taskId: number): Promise<string> {
@@ -179,6 +191,25 @@ export class Runtime {
     });
 
     request.onTask?.(task);
+
+    // 审批闸门：需要授权且没有有效 grant 时，先走审批
+    for (const need of approvalNeeds(agent)) {
+      if (await hasGrant(this.deps, agent.id, need)) continue;
+      const approval = await requestApproval(this.deps, {
+        agent,
+        need,
+        subject: `${agent.name} 申请 ${need.capability} 权限（${need.scope}）`,
+        taskId: task.id,
+        channel: request.channel ?? 'cli',
+        channelKey: request.channelKey ?? '',
+      });
+      await this.deps.store.updateTask(task.id, { status: 'awaiting_approval', error: `等待审批 #${approval.id}` });
+      const renderer = this.approvalHandler ?? this.deps.onApprovalNeeded;
+      const cardId = await renderer?.(approval).catch(() => null);
+      if (cardId) await this.deps.store.setApprovalCard(approval.id, cardId);
+      return { task, status: 'awaiting_approval', text: '', modelUsed: model.id, approvalId: approval.id };
+    }
+
     const cwd = request.cwdOverride ?? (await this.prepareWorkspace(agent, task.id));
     await this.deps.store.updateTask(task.id, { status: 'running', workspace: cwd });
 

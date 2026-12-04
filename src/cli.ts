@@ -14,6 +14,7 @@ import { Registry } from './registry.js';
 import { openStore } from './store.js';
 import { Runtime } from './runtime.js';
 import { askAgent, MAX_DEPTH } from './messaging.js';
+import { decideApproval } from './approval.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -90,7 +91,9 @@ async function main(): Promise<void> {
   nb discover --capability <cap> [--repo] 按能力找人
   nb run --agent <id> "任务"              执行一个任务
   nb ask --question "…" [--agent|--capability] [--from]  向别的 Agent 求助
-  nb recall "关键词" [--owner] [--tags]   检索记忆（笔记区自动索引）`);
+  nb recall "关键词" [--owner] [--tags]   检索记忆（笔记区自动索引）
+  nb approvals [--status pending]         列出审批
+  nb approve <id> / nb deny <id>          批准 / 拒绝（--by 指定审批人）`);
     return;
   }
 
@@ -158,6 +161,38 @@ async function main(): Promise<void> {
     console.log(`\n=== ${outcome.status}（模型 ${outcome.modelUsed}）===\n${outcome.text}`);
     await store.close();
     process.exit(outcome.status === 'failed' ? 1 : 0);
+  }
+
+  if (command === 'approvals') {
+    const { store } = await context();
+    const list = await store.listApprovals(flags.status);
+    if (list.length === 0) {
+      console.log('没有审批记录');
+      await store.close();
+      return;
+    }
+    for (const row of list) {
+      console.log(`#${row.id}\t${row.status}\t${row.agent_id}\t${row.capability}:${row.scope}\t${row.subject}`);
+    }
+    await store.close();
+    return;
+  }
+
+  if (command === 'approve' || command === 'deny') {
+    const id = Number(positional[1]);
+    if (!id) throw new Error(`用法: nb ${command} <审批单 id>`);
+    const { store } = await context();
+    const result = await decideApproval(
+      { store, log },
+      { approvalId: id, approve: command === 'approve', by: flags.by ?? 'cli' },
+    );
+    await store.close();
+    if (!result.ok) {
+      console.error(`处理失败：${result.reason}`);
+      process.exit(1);
+    }
+    console.log(`#${id} 已${command === 'approve' ? '批准' : '拒绝'}`);
+    return;
   }
 
   if (command === 'ask') {

@@ -67,6 +67,8 @@ const agentSchema = z.object({
       concurrency: z.number().int().min(1).default(1),
       taskTimeoutMin: z.number().int().min(1).default(20),
       permissionMode: z.enum(['read-only', 'workspace-write']).default('workspace-write'),
+      /** 需要审批的能力，格式 "capability" 或 "capability:write" */
+      requireApproval: z.array(z.string()).default([]),
     })
     .default({}),
 });

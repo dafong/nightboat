@@ -19,7 +19,7 @@ const config: PlatformConfig = {
         messaging: {},
       },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
-      policy: { concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write' },
+      policy: { concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write', requireApproval: [] },
     },
     {
       id: 'analyst',
@@ -27,7 +27,7 @@ const config: PlatformConfig = {
       persona: '',
       capabilities: { repo: { repo: 'game', mode: 'read', sparse: 'v1' }, memory: {}, messaging: {} },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
-      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write' },
+      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write', requireApproval: [] },
     },
     {
       id: 'silent',
@@ -35,7 +35,7 @@ const config: PlatformConfig = {
       persona: '',
       capabilities: { repo: { repo: 'game', mode: 'read', sparse: null } },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
-      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'read-only' },
+      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'read-only', requireApproval: [] },
     },
   ],
   bindings: [],

@@ -21,7 +21,7 @@ const config: PlatformConfig = {
         allow: ['flash', 'pro', 'claude'],
         prefer: [{ when: { kind: 'verify' }, use: 'pro' }, { when: { kind: 'vision' }, use: 'claude' }],
       },
-      policy: { concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write' },
+      policy: { concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write', requireApproval: [] },
     },
     {
       id: 'analyst',
@@ -29,7 +29,7 @@ const config: PlatformConfig = {
       persona: '',
       capabilities: { repo: { repo: 'game', mode: 'read', sparse: 'v1' }, memory: {} },
       models: { default: 'flash', allow: ['flash', 'claude'], prefer: [] },
-      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write' },
+      policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write', requireApproval: [] },
     },
   ],
   bindings: [

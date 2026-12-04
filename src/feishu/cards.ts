@@ -61,3 +61,70 @@ export function taskCard(view: CardTaskView): unknown {
     elements,
   };
 }
+
+export interface ApprovalCardView {
+  approvalId: number;
+  agentName: string;
+  capability: string;
+  scope: string;
+  subject: string;
+  taskInput?: string;
+  status?: 'pending' | 'approved' | 'denied';
+}
+
+export function approvalCard(view: ApprovalCardView): unknown {
+  const status = view.status ?? 'pending';
+  const color = status === 'approved' ? 'green' : status === 'denied' ? 'red' : 'orange';
+  const title =
+    status === 'approved' ? '已批准' : status === 'denied' ? '已拒绝' : '待你审批';
+
+  const elements: unknown[] = [
+    {
+      tag: 'div',
+      fields: [
+        { is_short: true, text: { tag: 'lark_md', content: `**Agent**\n${view.agentName}` } },
+        { is_short: true, text: { tag: 'lark_md', content: `**申请**\n${view.capability}` } },
+        { is_short: true, text: { tag: 'lark_md', content: `**范围**\n${view.scope}` } },
+        { is_short: true, text: { tag: 'lark_md', content: `**审批单**\n#${view.approvalId}` } },
+      ],
+    },
+    { tag: 'hr' },
+    { tag: 'div', text: { tag: 'lark_md', content: view.subject } },
+  ];
+
+  if (view.taskInput) {
+    elements.push({ tag: 'div', text: { tag: 'lark_md', content: `**任务**\n${shortInput(view.taskInput, 200)}` } });
+  }
+
+  if (status === 'pending') {
+    elements.push(
+      { tag: 'hr' },
+      {
+        tag: 'action',
+        actions: [
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: '批准' },
+            type: 'primary',
+            value: { type: 'approval', id: view.approvalId, decision: 'approve' },
+          },
+          {
+            tag: 'button',
+            text: { tag: 'plain_text', content: '拒绝' },
+            type: 'danger',
+            value: { type: 'approval', id: view.approvalId, decision: 'deny' },
+          },
+        ],
+      },
+      { tag: 'note', elements: [{ tag: 'plain_text', content: '批准后会给该 Agent 一段限时授权（默认 8 小时）。' }] },
+    );
+  } else {
+    elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: title }] });
+  }
+
+  return {
+    config: { wide_screen_mode: true, update_multi: true },
+    header: { template: color, title: { tag: 'plain_text', content: `权限申请 · ${title}` } },
+    elements,
+  };
+}

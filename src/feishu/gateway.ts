@@ -6,7 +6,8 @@ import * as Lark from '@larksuiteoapi/node-sdk';
 import type { Registry } from '../registry.js';
 import type { Runtime } from '../runtime.js';
 import type { Store, TaskRow } from '../store.js';
-import { taskCard, type CardTaskView } from './cards.js';
+import { approvalCard, taskCard, type CardTaskView } from './cards.js';
+import { decideApproval } from '../approval.js';
 import { FeishuClient } from './client.js';
 
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -62,7 +63,20 @@ function extractText(message: {
   }
 }
 
-export async function startFeishuGateway(deps: GatewayDeps): Promise<{ stop: () => void }> {
+export interface GatewayHandle {
+  stop: () => void;
+  onApprovalNeeded: (approval: {
+    id: number;
+    agent_id: string;
+    capability: string;
+    scope: string;
+    subject: string;
+    task_id: number | null;
+    channel_key: string | null;
+  }) => Promise<string | null>;
+}
+
+export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHandle> {
   const client = new FeishuClient({ appId: deps.appId, appSecret: deps.appSecret });
   const bot = await client.botInfo();
   deps.log('info', '渠道启动', { appId: deps.appId, bot: bot.name, openId: bot.openId });
@@ -71,6 +85,30 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<{ stop: () 
   const cardByTask = new Map<number, string>();
   /** 串行执行，避免并发抢模型额度 */
   let chain: Promise<void> = Promise.resolve();
+
+  /** 审批：渲染卡片发到群里，返回卡片消息 id */
+  const onApprovalNeeded = async (approval: {
+    id: number;
+    agent_id: string;
+    capability: string;
+    scope: string;
+    subject: string;
+    task_id: number | null;
+    channel_key: string | null;
+  }): Promise<string | null> => {
+    const chatId = (approval.channel_key ?? '').split(':').pop() ?? '';
+    if (!chatId) return null;
+    const task = approval.task_id ? await deps.store.getTask(approval.task_id) : null;
+    const card = approvalCard({
+      approvalId: approval.id,
+      agentName: deps.registry.agent(approval.agent_id)?.name ?? approval.agent_id,
+      capability: approval.capability,
+      scope: approval.scope,
+      subject: approval.subject,
+      taskInput: task?.input,
+    });
+    return client.sendCard(chatId, card).catch(() => null);
+  };
 
   const runTask = async (input: IncomingMessage, agentId: string) => {
     const view: CardTaskView = {
@@ -155,6 +193,60 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<{ stop: () 
     });
   };
 
+  /** 审批卡片点击 */
+  const onCardAction = async (data: {
+    action?: { value?: { type?: string; id?: number; decision?: string } };
+    operator?: { open_id?: string };
+  }) => {
+    const value = data.action?.value;
+    if (value?.type !== 'approval' || !value.id) return { toast: { type: 'info', content: '未知操作' } };
+
+    const result = await decideApproval(
+      { store: deps.store, log: deps.log },
+      { approvalId: value.id, approve: value.decision === 'approve', by: data.operator?.open_id ?? 'unknown' },
+    );
+    if (!result.ok) return { toast: { type: 'warning', content: result.reason ?? '处理失败' } };
+
+    const approval = result.approval;
+    if (approval?.card_message_id) {
+      const task = approval.task_id ? await deps.store.getTask(approval.task_id) : null;
+      await client
+        .patchCard(
+          approval.card_message_id,
+          approvalCard({
+            approvalId: approval.id,
+            agentName: deps.registry.agent(approval.agent_id)?.name ?? approval.agent_id,
+            capability: approval.capability,
+            scope: approval.scope,
+            subject: approval.subject,
+            taskInput: task?.input,
+            status: approval.status === 'approved' ? 'approved' : 'denied',
+          }),
+        )
+        .catch(() => {});
+    }
+
+    if (approval?.status === 'approved' && approval.task_id) {
+      const task = await deps.store.getTask(approval.task_id);
+      if (task) {
+        const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
+        chain = chain
+          .then(async () => {
+            const outcome = await deps.runtime.run({
+              agentId: task.agent_id,
+              prompt: task.input,
+              channel: task.channel,
+              channelKey: task.channel_key ?? '',
+            });
+            if (chatId) await client.sendText(chatId, `【${task.agent_id}】${outcome.text.slice(0, 1500)}`);
+          })
+          .catch((err) => deps.log('error', '审批后执行失败', { error: String(err) }));
+      }
+    }
+
+    return { toast: { type: 'success', content: approval?.status === 'approved' ? '已批准' : '已拒绝' } };
+  };
+
   const wsClient = new Lark.WSClient({
     appId: deps.appId,
     appSecret: deps.appSecret,
@@ -172,6 +264,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<{ stop: () 
     'im.message.receive_v1': async (data: Parameters<typeof onMessage>[0]) => {
       await onMessage(data);
     },
+    'card.action.trigger': async (data: Parameters<typeof onCardAction>[0]) => onCardAction(data),
   });
 
   await wsClient.start({ eventDispatcher: dispatcher });
@@ -181,5 +274,6 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<{ stop: () 
     stop: () => {
       wsClient.close({ force: true });
     },
+    onApprovalNeeded,
   };
 }

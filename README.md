@@ -22,6 +22,10 @@ node dist/src/cli.js route deploy
 # 按能力找人
 node dist/src/cli.js discover --capability repo --repo merge-reverse
 
+# 审批
+node dist/src/cli.js approvals --status pending
+node dist/src/cli.js approve 1 --by xinlei
+
 # 检索记忆（笔记区文件会被自动索引）
 node dist/src/cli.js recall "外套"
 
@@ -125,5 +129,5 @@ ssh ubuntu@10.130.86.57 'sudo bash /opt/nightboat/current/deploy/deploy.sh /tmp/
 | M1 ✅ | 飞书适配器 + 渠道绑定生效（Friday 已在分析群上线） |
 | M2 ✅ | Agent 互通：能力路由 + `nb ask` + 深度上限防循环 |
 | M3 ✅ | 记忆：笔记区自动索引 + `nb recall` 检索 + 跨任务复用 |
-| M4 | 审批：抽象 + 飞书卡片模板 + 限时授权 |
+| M4 ✅ | 审批：抽象 + 飞书卡片 + 限时授权（`repo:write` 默认要批） |
 | M5 | 工作流：定义 + 人工节点 + 超时 |

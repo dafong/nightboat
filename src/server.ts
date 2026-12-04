@@ -70,7 +70,7 @@ async function main(): Promise<void> {
   ];
   if (appIds.length === 0) throw new Error('bindings.yaml 里没有飞书应用');
 
-  const gateways: Array<{ stop: () => void }> = [];
+  const gateways: Awaited<ReturnType<typeof startFeishuGateway>>[] = [];
   for (const appId of appIds) {
     const secret = env(secretEnvName(appId));
     gateways.push(
@@ -84,6 +84,15 @@ async function main(): Promise<void> {
       }),
     );
   }
+
+  const gatewayByApp = new Map<string, (typeof gateways)[number]>();
+  appIds.forEach((appId, index) => gatewayByApp.set(appId, gateways[index]!));
+
+  runtime.setApprovalHandler(async (approval) => {
+    const appId = (approval.channel_key ?? '').split(':')[0] ?? '';
+    const gateway = gatewayByApp.get(appId);
+    return gateway ? gateway.onApprovalNeeded(approval) : null;
+  });
 
   log('info', 'nightboat 启动', { apps: appIds.length, agents: config.agents.length });
 
