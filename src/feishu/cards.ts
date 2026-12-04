@@ -45,6 +45,23 @@ export function taskCard(view: CardTaskView): unknown {
   if (view.error) {
     elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content: `**失败原因**\n${view.error.slice(0, 500)}` } });
   }
+  if (view.status === 'awaiting_approval' && view.taskId) {
+    elements.push(
+      { tag: 'hr' },
+      {
+        tag: 'action',
+        actions: [
+          { tag: 'button', text: { tag: 'plain_text', content: '发布' }, type: 'primary',
+            value: { type: 'task', id: view.taskId, action: 'publish' } },
+          { tag: 'button', text: { tag: 'plain_text', content: '查看改动' },
+            value: { type: 'task', id: view.taskId, action: 'diff' } },
+          { tag: 'button', text: { tag: 'plain_text', content: '丢弃' }, type: 'danger',
+            value: { type: 'task', id: view.taskId, action: 'discard' } },
+        ],
+      },
+      { tag: 'note', elements: [{ tag: 'plain_text', content: '发布需要发布审批；丢弃会删除这次的工作区。' }] },
+    );
+  }
   if (status.note) {
     elements.push({ tag: 'hr' }, { tag: 'note', elements: [{ tag: 'plain_text', content: status.note }] });
   }

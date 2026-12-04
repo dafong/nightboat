@@ -8,7 +8,9 @@ import type { Runtime } from '../runtime.js';
 import type { Store, TaskRow } from '../store.js';
 import { approvalCard, taskCard, type CardTaskView } from './cards.js';
 import { decideApproval } from '../approval.js';
-import { publishTask } from '../publish.js';
+import { publishTask, requestDeployApproval } from '../publish.js';
+import { spawn } from 'node:child_process';
+import { rm } from 'node:fs/promises';
 import { createAnswerDoc } from './doc.js';
 import { FeishuClient } from './client.js';
 
@@ -215,7 +217,55 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     action?: { value?: { type?: string; id?: number; decision?: string } };
     operator?: { open_id?: string };
   }) => {
-    const value = data.action?.value;
+    const value = data.action?.value as { type?: string; id?: number; decision?: string; action?: string } | undefined;
+
+    // 任务卡片上的操作：发布 / 查看改动 / 丢弃
+    if (value?.type === 'task' && value.id) {
+      const task = await deps.store.getTask(value.id);
+      if (!task) return { toast: { type: 'warning', content: '任务不存在' } };
+      const agent = deps.registry.agent(task.agent_id);
+      if (!agent) return { toast: { type: 'warning', content: 'Agent 不存在' } };
+      const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
+
+      if (value.action === 'publish') {
+        const approval = await requestDeployApproval(
+          { store: deps.store, registry: deps.registry, log: deps.log, onApprovalNeeded },
+          task,
+          agent,
+        );
+        if (approval) return { toast: { type: 'info', content: `已发起发布审批 #${approval.id}，请先批准` } };
+        const result = await publishTask(
+          { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
+          task,
+        );
+        if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
+        return { toast: { type: result.ok ? 'success' : 'error', content: result.message.slice(0, 40) } };
+      }
+
+      if (value.action === 'discard') {
+        if (task.workspace) await rm(task.workspace, { recursive: true, force: true }).catch(() => {});
+        await deps.store.updateTask(task.id, { status: 'rejected', error: '已丢弃' });
+        if (chatId) await client.sendText(chatId, `已丢弃任务 #${task.id} 的改动`).catch(() => {});
+        return { toast: { type: 'success', content: '已丢弃' } };
+      }
+
+      if (value.action === 'diff') {
+        const out = await new Promise<string>((resolve) => {
+          if (!task.workspace) return resolve('没有工作区');
+          const child = spawn('git', ['diff', '--stat', 'HEAD'], { cwd: task.workspace });
+          let text = '';
+          child.stdout.on('data', (b: Buffer) => (text += b.toString()));
+          child.stderr.on('data', (b: Buffer) => (text += b.toString()));
+          child.on('error', () => resolve('git 不可用'));
+          child.on('close', () => resolve(text.trim() || '没有改动'));
+        });
+        if (chatId) await client.sendText(chatId, `任务 #${task.id} 的改动：\n${out.slice(0, 1500)}`).catch(() => {});
+        return { toast: { type: 'success', content: '已发送改动摘要' } };
+      }
+
+      return { toast: { type: 'info', content: '未知操作' } };
+    }
+
     if (value?.type !== 'approval' || !value.id) return { toast: { type: 'info', content: '未知操作' } };
 
     const result = await decideApproval(
