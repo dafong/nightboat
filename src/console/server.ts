@@ -347,6 +347,19 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
         return;
       }
 
+      if (req.method === 'POST' && parts[1] === 'models' && parts[2] && parts[3] === 'toggle') {
+        const body = await readBody(req);
+        const model = registry.config.models.find((m) => m.id === parts[2]);
+        if (!model) {
+          json(res, 404, { error: 'model not found' });
+          return;
+        }
+        model.enabled = body.enabled !== false;
+        persist();
+        json(res, 200, { ok: true, enabled: model.enabled });
+        return;
+      }
+
       if (req.method === 'DELETE' && parts[1] === 'models' && parts[2]) {
         const config = registry.config;
         const used = config.executions.filter(

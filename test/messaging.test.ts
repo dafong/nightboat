@@ -7,7 +7,7 @@ import type { PlatformConfig } from '../src/config.js';
 const config: PlatformConfig = {
   dir: '.',
   providers: [{ id: 'gateway', name: 'gw', api: 'openai-completions', baseURL: 'https://x/v1', apiKeyEnv: 'K', enabled: true }],
-  models: [{ id: 'flash', provider: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: [], vision: false }],
+  models: [{ id: 'flash', provider: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: [], vision: false, enabled: true }],
   agents: [
     {
       id: 'dev',

@@ -190,6 +190,23 @@
   .split .list .item .s { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
   .split .detail { overflow: auto; padding: 22px 26px 60px; }
 
+  /* 开关 */
+  .switch { position: relative; display: inline-block; width: 30px; height: 17px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch span { position: absolute; inset: 0; background: #d7dbd6; border-radius: 999px; transition: background .15s ease; cursor: pointer; }
+  .switch span::after { content: ''; position: absolute; width: 13px; height: 13px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: transform .15s ease; }
+  .switch input:checked + span { background: #2f7d4f; }
+  .switch input:checked + span::after { transform: translateX(13px); }
+  .tree-row.off { opacity: .45; }
+
+  /* 可用模型清单 */
+  .checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; max-height: 168px; overflow: auto; padding: 6px 0; }
+  .checklist label { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+  .checklist input { width: auto; flex: none; }
+  .checklist .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checklist .pv { color: var(--ink-3); font-size: 11px; margin-left: auto; flex: none; }
+  @media (max-width: 900px) { .checklist { grid-template-columns: 1fr; } }
+
   /* 模型树 */
   .tree { border-top: 1px solid var(--line); }
   .tree-node { border-bottom: 1px solid var(--line-soft); }
@@ -703,13 +720,17 @@ function viewModels() {
             </span>
           </div>
           ${open ? `<div class="tree-children">
-            ${models.map((m) => `<div class="tree-row leaf" data-search="${esc((m.id + ' ' + m.model + ' ' + (m.displayName || '')).toLowerCase())}">
+            ${models.map((m) => `<div class="tree-row leaf ${m.enabled === false ? 'off' : ''}" data-search="${esc((m.id + ' ' + m.model + ' ' + (m.displayName || '')).toLowerCase())}">
               <span class="dotmark"><i></i></span>
               <span class="mono">${esc(m.model)}</span>
               <span class="muted">${esc(m.id)}</span>
               ${m.context ? `<span class="muted mono">${Math.round(m.context / 1024)}k</span>` : ''}
               <span class="grow"></span>
-              <button class="btn sm danger" onclick="removeModel('${esc(m.id)}')">删除</button>
+              <span class="muted" style="font-size:12px">${m.enabled === false ? '已禁用' : '启用'}</span>
+              <label class="switch" title="${m.enabled === false ? '启用' : '禁用'}" onclick="event.stopPropagation()">
+                <input type="checkbox" ${m.enabled === false ? '' : 'checked'} onchange="toggleModel('${esc(m.id)}', this.checked)" />
+                <span></span>
+              </label>
             </div>`).join('') || `<div class="tree-row leaf muted">这个接入点下没有匹配的模型</div>`}
           </div>` : ''}
         </div>`;
@@ -816,6 +837,10 @@ async function saveModel() {
   try { await api('/api/models', { method: 'POST', body: JSON.stringify({ model }) }); toast('已保存'); closeDrawer(); await refresh(); }
   catch (e) { toast('保存失败：' + e.message); }
 }
+async function toggleModel(id, enabled) {
+  try { await api(`/api/models/${encodeURIComponent(id)}/toggle`, { method: 'POST', body: JSON.stringify({ enabled }) }); toast(enabled ? '已启用' : '已禁用'); await refresh(); }
+  catch (e) { toast('失败：' + e.message); }
+}
 async function removeModel(id) {
   if (!confirm(`删除模型 ${id}？`)) return;
   try { await api('/api/models/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
@@ -852,13 +877,18 @@ function openExecution(id) {
       <label class="field grow"><span>bin</span><input id="e-bin" class="mono" value="${esc(def.harness.bin || '')}" placeholder="/opt/echo-agent/dsh/node_modules/.bin/dsh" /></label>
     </div>
     <label class="field"><span>home</span><input id="e-home" class="mono" value="${esc(def.harness.home || '')}" placeholder="/opt/echo-agent/dsh-home" /></label>
-    <div class="row" style="gap:10px">
-      <label class="field" style="width:220px"><span>默认模型</span><select id="e-model">${state.providers.map((p) => {
-        const list = state.models.filter((m) => m.provider === p.id);
-        if (!list.length) return '';
-        return `<optgroup label="${esc(p.name)}">${list.map((m) => `<option value="${esc(m.id)}" ${m.id === def.models.default ? 'selected' : ''}>${esc(m.displayName || m.id)} · ${esc(m.provider)}</option>`).join('')}</optgroup>`;
-      }).join('')}</select></label>
-      <label class="field grow"><span>可用模型（逗号分隔）</span><input id="e-allow" value="${esc(def.models.allow.join(', '))}" /></label>
+    <label class="field"><span>默认模型（只列启用中）</span><select id="e-model">${state.providers.map((p) => {
+      const list = state.models.filter((m) => m.provider === p.id && m.enabled !== false);
+      if (!list.length) return '';
+      return `<optgroup label="${esc(p.name)}">${list.map((m) => `<option value="${esc(m.id)}" ${m.id === def.models.default ? 'selected' : ''}>${esc(m.displayName || m.id)} · ${esc(m.provider)}</option>`).join('')}</optgroup>`;
+    }).join('')}</select></label>
+    <div class="field">
+      <span>可用模型（勾选，${state.models.filter((m) => m.enabled !== false).length} 个启用中）</span>
+      <div class="checklist">
+        ${state.models.filter((m) => m.enabled !== false).map((m) => `<label>
+          <input type="checkbox" data-allow="${esc(m.id)}" ${def.models.allow.includes(m.id) ? 'checked' : ''} />
+          <span class="nm">${esc(m.displayName || m.id)}</span><span class="pv">${esc(m.provider)}</span></label>`).join('') || '<span class="muted">没有启用的模型</span>'}
+      </div>
     </div>
     <div class="row" style="gap:10px">
       <label class="field" style="width:160px"><span>沙箱</span><select id="e-sandbox"><option ${def.permissionMode === 'workspace-write' ? 'selected' : ''}>workspace-write</option><option ${def.permissionMode === 'read-only' ? 'selected' : ''}>read-only</option></select></label>
@@ -875,7 +905,12 @@ async function saveExecution(origId) {
     id,
     name: $('e-name').value.trim(),
     harness: { type: 'dsh', bin: $('e-bin').value.trim() || undefined, home: $('e-home').value.trim() || undefined },
-    models: { default: $('e-model').value, allow: $('e-allow').value.split(',').map((s) => s.trim()).filter(Boolean), prefer: [] },
+    models: (() => {
+      const def = $('e-model').value;
+      const allow = [...document.querySelectorAll('[data-allow]')].filter((el) => el.checked).map((el) => el.dataset.allow);
+      if (!allow.includes(def)) allow.unshift(def);
+      return { default: def, allow, prefer: [] };
+    })(),
     concurrency: Number($('e-conc').value) || 1,
     taskTimeoutMin: Number($('e-timeout').value) || 20,
     permissionMode: $('e-sandbox').value,

@@ -7,9 +7,9 @@ const config: PlatformConfig = {
   dir: '.',
   providers: [{ id: 'gateway', name: 'gw', api: 'openai-completions', baseURL: 'https://x/v1', apiKeyEnv: 'K', enabled: true }],
   models: [
-    { id: 'flash', provider: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: ['fast'], vision: false },
-    { id: 'pro', provider: 'gateway', model: 'deepseek/deepseek-v4-pro', tiers: ['strong'], vision: false },
-    { id: 'claude', provider: 'gateway', model: 'anthropic/claude-sonnet-5-5', tiers: ['strong', 'vision'], vision: true },
+    { id: 'flash', provider: 'gateway', model: 'deepseek/deepseek-v4-flash', tiers: ['fast'], vision: false, enabled: true },
+    { id: 'pro', provider: 'gateway', model: 'deepseek/deepseek-v4-pro', tiers: ['strong'], vision: false, enabled: true },
+    { id: 'claude', provider: 'gateway', model: 'anthropic/claude-sonnet-5-5', tiers: ['strong', 'vision'], vision: true, enabled: true },
   ],
   agents: [
     {

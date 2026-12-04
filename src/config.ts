@@ -18,6 +18,8 @@ const modelSchema = z.object({
   tiers: z.array(z.string()).default([]),
   context: z.number().int().positive().optional(),
   vision: z.boolean().default(false),
+  /** 禁用后不作为执行模式的候选 */
+  enabled: z.boolean().default(true),
   costIn: z.number().nonnegative().optional(),
   costOut: z.number().nonnegative().optional(),
 });
