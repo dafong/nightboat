@@ -58,6 +58,7 @@ export const CAPABILITIES: Record<string, { name: string; desc: string; params: 
   permission: { name: '审批', desc: '发起与审批权限申请', params: '—' },
   workflow: { name: '流程', desc: '启动与推进固定流程', params: '—' },
   knowledge: { name: '知识', desc: '检索外部知识库', params: '—' },
+  doc: { name: '文档', desc: '长答案转飞书文档并授权给群', params: '—' },
 };
 
 /** 调用接入点的 /models 拿模型清单 */

@@ -593,6 +593,7 @@ const CAP_META = {
   permission: { name: '审批', params: [] },
   workflow: { name: '流程', params: [] },
   knowledge: { name: '知识', params: [] },
+  doc: { name: '文档', params: [] },
 };
 
 function capField(cap, key, value) {
@@ -615,6 +616,19 @@ function openIdentity(id) {
       <label class="field grow"><span>名称</span><input id="i-name" value="${esc(i ? i.name : '')}" placeholder="开发" /></label>
     </div>
     <label class="field"><span>提示词（每次任务前注入）</span><textarea id="i-persona" rows="6">${esc(i ? i.persona : '')}</textarea></label>
+    <div>
+      <div class="muted" style="margin-bottom:8px">回答方式</div>
+      <div class="row" style="gap:10px">
+        <label class="field" style="width:180px"><span>风格</span>
+          <select id="i-answer-style">
+            <option value="concise" ${(i?.answer?.style ?? 'concise') === 'concise' ? 'selected' : ''}>精简（先给结论）</option>
+            <option value="detailed" ${(i?.answer?.style) === 'detailed' ? 'selected' : ''}>详细（含过程）</option>
+          </select></label>
+        <label class="field" style="width:140px"><span>正文上限（字）</span><input id="i-answer-max" type="number" value="${i?.answer?.maxChars ?? 1200}" /></label>
+        <label class="field" style="width:160px"><span>转文档阈值（字）</span><input id="i-answer-doc" type="number" value="${i?.answer?.docThreshold ?? 3000}" /></label>
+        <label class="row" style="width:auto;gap:6px;margin-top:18px"><input id="i-answer-evidence" type="checkbox" style="width:auto" ${i?.answer?.evidence ? 'checked' : ''} /><span style="font-size:12px">展示证据</span></label>
+      </div>
+    </div>
     <div>
       <div class="muted" style="margin-bottom:8px">能力</div>
       ${Object.entries(CAP_META).map(([cap, meta]) => {
@@ -663,7 +677,18 @@ function readCapabilities() {
 async function saveIdentity(origId) {
   const id = origId || $('i-id').value.trim();
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) return toast('id 只能用小写字母、数字和连字符');
-  const identity = { id, name: $('i-name').value.trim(), persona: $('i-persona').value, capabilities: readCapabilities() };
+  const identity = {
+    id,
+    name: $('i-name').value.trim(),
+    persona: $('i-persona').value,
+    capabilities: readCapabilities(),
+    answer: {
+      style: $('i-answer-style').value,
+      evidence: $('i-answer-evidence').checked,
+      maxChars: Number($('i-answer-max').value) || 1200,
+      docThreshold: Number($('i-answer-doc').value) || 3000,
+    },
+  };
   if (!identity.name) return toast('名称必填');
   if (Object.keys(identity.capabilities).length === 0) return toast('至少选一个能力');
   try { await api('/api/identities', { method: 'POST', body: JSON.stringify({ identity }) }); toast('已保存'); closeDrawer(); await refresh(); }

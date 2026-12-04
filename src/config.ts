@@ -50,6 +50,13 @@ const deployCap = z.object({
   script: z.string().min(1),
   /** 发布前在工作区执行的构建命令（可选） */
   build: z.string().optional(),
+  /** 远端发布：本机构建后上传，在目标机执行脚本 */
+  remote: z
+    .object({
+      host: z.string().min(1),
+      uploadDir: z.string().default('/tmp'),
+    })
+    .optional(),
 });
 
 const capabilitiesSchema = z
@@ -61,6 +68,8 @@ const capabilitiesSchema = z
     permission: z.object({}).passthrough().optional(),
     workflow: z.object({}).passthrough().optional(),
     knowledge: z.object({}).passthrough().optional(),
+    /** 长答案转飞书文档 */
+    doc: z.object({}).passthrough().optional(),
   })
   .passthrough();
 export type Capabilities = z.infer<typeof capabilitiesSchema>;
@@ -84,11 +93,24 @@ export type AgentConfig = z.infer<typeof agentSchema>;
 
 // ---------- 身份：能力组合 + 提示词 ----------
 
+const answerSchema = z.object({
+  /** concise：只给结论；detailed：允许展开 */
+  style: z.enum(['concise', 'detailed']).default('concise'),
+  /** 是否展示证据、检索过程、文件行号 */
+  evidence: z.boolean().default(false),
+  /** 聊天窗口里最多显示多少字 */
+  maxChars: z.number().int().positive().default(1200),
+  /** 超过多少字转成飞书文档（需要 doc 能力） */
+  docThreshold: z.number().int().positive().default(3000),
+});
+export type AnswerProfile = z.infer<typeof answerSchema>;
+
 const identitySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   persona: z.string().default(''),
   capabilities: capabilitiesSchema,
+  answer: answerSchema.default({}),
 });
 export type IdentityDef = z.infer<typeof identitySchema>;
 
@@ -126,6 +148,7 @@ export interface AgentDef {
   executionId: string;
   persona: string;
   capabilities: Capabilities;
+  answer: AnswerProfile;
   models: ExecutionDef['models'];
   policy: Pick<ExecutionDef, 'concurrency' | 'taskTimeoutMin' | 'permissionMode' | 'requireApproval'>;
   harness: ExecutionDef['harness'];
@@ -273,6 +296,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
       executionId: execution.id,
       persona: identity.persona,
       capabilities: identity.capabilities,
+      answer: identity.answer,
       models: execution.models,
       harness: execution.harness,
       policy: {

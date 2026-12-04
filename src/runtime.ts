@@ -86,6 +86,16 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
         '需要反复用的脚本、结论可以写在这里。',
     );
   }
+  if (agent.answer) {
+    const rules = agent.answer.style === 'concise'
+      ? [
+          '【回答方式】只回答被问的那件事，先给结论。',
+          agent.answer.evidence ? '' : '不要罗列证据、检索过程、文件行号，也不要在正文里写"我查了哪些文件"。',
+          `正文控制在 ${agent.answer.docThreshold} 字以内；确实需要更多篇幅时，把细节整理成结构化文档（如被要求），正文只留结论和要点。`,
+        ]
+      : ['【回答方式】可以把过程和依据写清楚，但结论放最前面。'];
+    parts.push(rules.filter(Boolean).join('\n'));
+  }
   if (agent.capabilities.memory !== undefined && notesDir) {
     parts.push(
       [
@@ -218,8 +228,9 @@ export class Runtime {
 
     request.onTask?.(task);
 
-    // 审批闸门：需要授权且没有有效 grant 时，先走审批
+    // 审批闸门：只看执行期需要的能力；deploy 在点「发布」时单独审批
     for (const need of approvalNeeds(agent)) {
+      if (need.capability === 'deploy') continue;
       if (await hasGrant(this.deps, agent.id, need)) continue;
       const approval = await requestApproval(this.deps, {
         agent,

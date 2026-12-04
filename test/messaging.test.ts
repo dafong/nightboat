@@ -17,6 +17,7 @@ const config: PlatformConfig = {
       identityId: 'id',
       executionId: 'ex',
       harness: { type: 'dsh' as const },
+      answer: { style: 'concise' as const, evidence: false, maxChars: 1200, docThreshold: 3000 },
       capabilities: {
         repo: { repo: 'cloth', mode: 'write', sparse: null },
         deploy: { script: '/x.sh' },
@@ -34,6 +35,7 @@ const config: PlatformConfig = {
       identityId: 'id',
       executionId: 'ex',
       harness: { type: 'dsh' as const },
+      answer: { style: 'concise' as const, evidence: false, maxChars: 1200, docThreshold: 3000 },
       capabilities: { repo: { repo: 'game', mode: 'read', sparse: 'v1' }, memory: {}, messaging: {} },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
       policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'workspace-write', requireApproval: [] },
@@ -46,6 +48,7 @@ const config: PlatformConfig = {
       identityId: 'id',
       executionId: 'ex',
       harness: { type: 'dsh' as const },
+      answer: { style: 'concise' as const, evidence: false, maxChars: 1200, docThreshold: 3000 },
       capabilities: { repo: { repo: 'game', mode: 'read', sparse: null } },
       models: { default: 'flash', allow: ['flash'], prefer: [] },
       policy: { concurrency: 1, taskTimeoutMin: 15, permissionMode: 'read-only', requireApproval: [] },

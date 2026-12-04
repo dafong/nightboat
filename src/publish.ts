@@ -192,8 +192,18 @@ export async function publishTask(deps: PublishDeps, task: TaskRow): Promise<Pub
   );
   if (pack.code !== 0) return { ok: false, message: `打包失败：${pack.out.slice(-300)}` };
 
-  // 6. 部署
-  const deploy = await run('sudo', ['-n', 'bash', script, tarball], workspace, GIT_ENV);
+  // 6. 部署（本地 sudo 或远端 ssh）
+  const remote = agent.capabilities.deploy?.remote;
+  let deploy: { code: number; out: string };
+  if (remote) {
+    const remotePath = `${remote.uploadDir}/nightboat-${task.id}-${Date.now()}.tgz`;
+    const upload = await run('scp', ['-q', tarball, `${remote.host}:${remotePath}`], workspace, GIT_ENV);
+    if (upload.code !== 0) return { ok: false, message: `上传发布包失败：${upload.out.slice(-300)}` };
+    deploy = await run('ssh', ['-o', 'BatchMode=yes', remote.host, `sudo -n bash ${script} ${remotePath}`], workspace, GIT_ENV);
+    await run('ssh', ['-o', 'BatchMode=yes', remote.host, `rm -f ${remotePath}`], workspace, GIT_ENV);
+  } else {
+    deploy = await run('sudo', ['-n', 'bash', script, tarball], workspace, GIT_ENV);
+  }
   const tail = deploy.out.trim().split('\n').slice(-6).join('\n');
 
   await deps.store.updateTask(task.id, {

@@ -9,6 +9,7 @@ import type { Store, TaskRow } from '../store.js';
 import { approvalCard, taskCard, type CardTaskView } from './cards.js';
 import { decideApproval } from '../approval.js';
 import { publishTask } from '../publish.js';
+import { createAnswerDoc } from './doc.js';
 import { FeishuClient } from './client.js';
 
 export type LogFn = (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
@@ -143,6 +144,18 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       view.status = outcome.status === 'answered' ? 'answered' : outcome.status;
       view.text = outcome.text;
       view.model = outcome.modelUsed;
+
+      // 长答案转文档（需要 doc 能力）
+      const agent = deps.registry.agent(agentId);
+      const answer = agent?.answer;
+      const threshold = answer?.docThreshold ?? 3000;
+      if (agent?.capabilities.doc && outcome.text.length > threshold) {
+        const title = outcome.text.split('\n')[0]!.replace(/^#+\s*/, '').slice(0, 60) || '回答';
+        const doc = await createAnswerDoc(client, { title, markdown: outcome.text, chatId: input.chatId });
+        if (doc) {
+          view.text = `${outcome.text.slice(0, 500).trim()}\n\n…完整内容见文档：${doc.url}`;
+        }
+      }
       if (outcome.status === 'failed') view.error = '执行失败，详见日志';
     } catch (err) {
       view.status = 'failed';
