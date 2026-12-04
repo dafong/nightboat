@@ -464,7 +464,9 @@ function openAgent(id) {
         <div class="acts"><button class="btn sm" onclick="unbind('${esc(b.id)}')">解绑</button></div></div>`).join('') : `<div class="muted">还没有绑定渠道，它无法从群或接口接活</div>`}
       <div style="margin-top:8px"><button class="btn sm" onclick="bindChannelTo('${esc(a.id)}')">绑定空闲渠道</button></div>
     </div>`;
-  $('drawer-foot').innerHTML = `<button class="btn danger" onclick="removeAgent('${esc(a.id)}')">删除 Agent</button>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="editAgent('${esc(a.id)}')">编辑</button>
+    <div class="grow"></div>
+    <button class="btn danger" onclick="removeAgent('${esc(a.id)}')">删除</button>`;
   openDrawer();
 }
 
@@ -546,6 +548,41 @@ async function createAgent() {
     closeDrawer(); wizard = null; await refresh();
   } catch (e) { toast('创建失败：' + e.message); }
 }
+function editAgent(id) {
+  const a = state.agents.find((x) => x.id === id);
+  if (!a) return;
+  $('drawer-title').textContent = `编辑 ${a.id}`;
+  $('drawer-body').innerHTML = `
+    <label class="field"><span>id（不可修改）</span><input class="mono" value="${esc(a.id)}" disabled /></label>
+    <label class="field"><span>名称</span><input id="a-name" value="${esc(a.name)}" /></label>
+    <label class="field"><span>简介</span><input id="a-desc" value="${esc(a.description || '')}" placeholder="一句话说明它负责什么" /></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>身份</span><select id="a-identity">
+        ${state.identities.map((i) => `<option value="${esc(i.id)}" ${i.id === a.identityId ? 'selected' : ''}>${esc(i.name)} · ${esc(i.id)}</option>`).join('')}
+      </select></label>
+      <label class="field grow"><span>执行模式</span><select id="a-execution">
+        ${state.executions.map((e) => `<option value="${esc(e.id)}" ${e.id === a.executionId ? 'selected' : ''}>${esc(e.name)} · ${esc(e.id)}</option>`).join('')}
+      </select></label>
+    </div>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveAgentProfile('${esc(a.id)}')">保存</button>
+    <div class="grow"></div><button class="btn ghost" onclick="openAgent('${esc(a.id)}')">取消</button>`;
+  openDrawer();
+}
+
+async function saveAgentProfile(id) {
+  const body = {
+    name: $('a-name').value.trim(),
+    description: $('a-desc').value.trim(),
+    identity: $('a-identity').value,
+    execution: $('a-execution').value,
+  };
+  if (!body.name) return toast('名称不能为空');
+  try {
+    await api('/api/agents/' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify(body) });
+    toast('已保存'); await refresh(); openAgent(id);
+  } catch (e) { toast('保存失败：' + e.message); }
+}
+
 async function removeAgent(id) {
   const data = state.tasks.filter((t) => t.agent_id === id).length;
   if (!confirm(`删除 ${id}？\n\n会一并删除：任务 ${data} 条、记忆、审批记录，并解绑它的渠道。不可恢复。`)) return;

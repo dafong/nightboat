@@ -398,26 +398,33 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
         return;
       }
 
-      // ---- Agent 编辑 ----
+      // ---- Agent 编辑（名称/简介/身份/执行模式）----
       if (req.method === 'POST' && parts[1] === 'agents' && parts[2]) {
         const body = await readBody(req);
-        const agent = registry.config.agents.find((a) => a.id === parts[2]);
-        if (!agent) {
+        const config = registry.config;
+        const ref = config.agentConfigs.find((a) => a.id === parts[2]);
+        if (!ref) {
           json(res, 404, { error: 'agent not found' });
           return;
         }
-        if (typeof body.persona === 'string') agent.persona = body.persona;
-        if (body.models && typeof body.models === 'object') {
-          const m = body.models as { default?: string; allow?: string[] };
-          if (m.default) agent.models.default = m.default;
-          if (Array.isArray(m.allow)) agent.models.allow = m.allow;
+        if (typeof body.name === 'string' && body.name.trim()) ref.name = body.name.trim();
+        if (typeof body.description === 'string') ref.description = body.description;
+        if (typeof body.identity === 'string') {
+          if (!config.identities.some((i) => i.id === body.identity)) {
+            json(res, 400, { error: `身份 ${body.identity} 不存在` });
+            return;
+          }
+          ref.identity = body.identity;
         }
-        if (body.policy && typeof body.policy === 'object') {
-          Object.assign(agent.policy, body.policy as Record<string, unknown>);
+        if (typeof body.execution === 'string') {
+          if (!config.executions.some((e) => e.id === body.execution)) {
+            json(res, 400, { error: `执行模式 ${body.execution} 不存在` });
+            return;
+          }
+          ref.execution = body.execution;
         }
         persist();
-        log('info', '配置更新', { entity: 'agent', id: agent.id });
-        json(res, 200, { ok: true, agent });
+        json(res, 200, { ok: true, agent: registry.config.agents.find((a) => a.id === parts[2]) });
         return;
       }
 
