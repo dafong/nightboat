@@ -37,6 +37,7 @@ const config: PlatformConfig = {
     { id: 'b2', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatA' }, agentId: 'analyst', mode: 'dedicated', priority: 50 },
     { id: 'b3', channel: 'feishu', channelKey: { appId: 'app1', chatId: 'chatB' }, agentId: 'analyst', mode: 'dedicated', priority: 10 },
   ],
+  workflows: [],
 };
 
 const registry = new Registry(config);

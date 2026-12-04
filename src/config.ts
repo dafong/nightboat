@@ -90,6 +90,35 @@ const bindingSchema = z.object({
 });
 export type BindingDef = z.infer<typeof bindingSchema>;
 
+// ---------- 工作流 ----------
+
+const stepSchema = z.discriminatedUnion('type', [
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('agent_task'),
+    agent: z.string().min(1),
+    input: z.string(),
+    model: z.string().optional(),
+  }),
+  z.object({
+    id: z.string().min(1),
+    type: z.literal('human_approval'),
+    subject: z.string().default('需要审批'),
+    approvers: z.array(z.string()).default([]),
+    timeout: z.string().default('24h'),
+    on_timeout: z.enum(['deny', 'escalate']).default('deny'),
+  }),
+  z.object({ id: z.string().min(1), type: z.literal('wait'), seconds: z.number().int().positive().default(1) }),
+]);
+
+const workflowSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default(''),
+  steps: z.array(stepSchema).min(1),
+});
+export type WorkflowDef = z.infer<typeof workflowSchema>;
+export type WorkflowStep = z.infer<typeof stepSchema>;
+
 // ---------- 汇总 ----------
 
 export interface PlatformConfig {
@@ -97,6 +126,7 @@ export interface PlatformConfig {
   agents: AgentDef[];
   models: ModelDef[];
   bindings: BindingDef[];
+  workflows: WorkflowDef[];
 }
 
 function readYaml(path: string): unknown {
@@ -119,6 +149,9 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   const modelsRaw = read('models.yaml') as { models?: unknown };
   const agentsRaw = read('agents.yaml') as { agents?: unknown };
   const bindingsRaw = read('bindings.yaml') as { bindings?: unknown };
+  const workflowsRaw = existsSync(join(base, 'workflows.yaml'))
+    ? (readYaml(join(base, 'workflows.yaml')) as { workflows?: unknown })
+    : { workflows: [] };
 
   const models = z.array(modelSchema).safeParse(modelsRaw.models);
   if (!models.success) fail('models.yaml', models.error);
@@ -126,6 +159,8 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   if (!agents.success) fail('agents.yaml', agents.error);
   const bindings = z.array(bindingSchema).safeParse(bindingsRaw.bindings);
   if (!bindings.success) fail('bindings.yaml', bindings.error);
+  const workflows = z.array(workflowSchema).safeParse(workflowsRaw.workflows ?? []);
+  if (!workflows.success) fail('workflows.yaml', workflows.error);
 
   const modelIds = new Set(models.data.map((m) => m.id));
   const agentIds = new Set(agents.data.map((a) => a.id));
@@ -145,5 +180,19 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     }
   }
 
-  return { dir: base, agents: agents.data, models: models.data, bindings: bindings.data };
+  for (const workflow of workflows.data) {
+    for (const step of workflow.steps) {
+      if (step.type === 'agent_task' && !agentIds.has(step.agent)) {
+        throw new Error(`workflows.yaml: ${workflow.id}/${step.id} 指向不存在的 Agent ${step.agent}`);
+      }
+    }
+  }
+
+  return {
+    dir: base,
+    agents: agents.data,
+    models: models.data,
+    bindings: bindings.data,
+    workflows: workflows.data,
+  };
 }

@@ -22,6 +22,12 @@ node dist/src/cli.js route deploy
 # 按能力找人
 node dist/src/cli.js discover --capability repo --repo merge-reverse
 
+# 工作流
+node dist/src/cli.js flow list
+node dist/src/cli.js flow run release-with-approval --input "…"
+node dist/src/cli.js flow status 1
+node dist/src/cli.js flow resume 1
+
 # 审批
 node dist/src/cli.js approvals --status pending
 node dist/src/cli.js approve 1 --by xinlei
@@ -130,4 +136,4 @@ ssh ubuntu@10.130.86.57 'sudo bash /opt/nightboat/current/deploy/deploy.sh /tmp/
 | M2 ✅ | Agent 互通：能力路由 + `nb ask` + 深度上限防循环 |
 | M3 ✅ | 记忆：笔记区自动索引 + `nb recall` 检索 + 跨任务复用 |
 | M4 ✅ | 审批：抽象 + 飞书卡片 + 限时授权（`repo:write` 默认要批） |
-| M5 | 工作流：定义 + 人工节点 + 超时 |
+| M5 ✅ | 工作流：定义 + 人工节点 + 超时（`config/workflows.yaml`） |

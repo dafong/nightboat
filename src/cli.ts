@@ -15,6 +15,7 @@ import { openStore } from './store.js';
 import { Runtime } from './runtime.js';
 import { askAgent, MAX_DEPTH } from './messaging.js';
 import { decideApproval } from './approval.js';
+import { advanceRun, findWorkflow, onApprovalDecided, startRun } from './workflow.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -93,7 +94,8 @@ async function main(): Promise<void> {
   nb ask --question "…" [--agent|--capability] [--from]  向别的 Agent 求助
   nb recall "关键词" [--owner] [--tags]   检索记忆（笔记区自动索引）
   nb approvals [--status pending]         列出审批
-  nb approve <id> / nb deny <id>          批准 / 拒绝（--by 指定审批人）`);
+  nb approve <id> / nb deny <id>          批准 / 拒绝（--by 指定审批人）
+  nb flow list|run|status|resume           固定流程`);
     return;
   }
 
@@ -163,6 +165,51 @@ async function main(): Promise<void> {
     process.exit(outcome.status === 'failed' ? 1 : 0);
   }
 
+  if (command === 'flow') {
+    const sub = positional[1];
+    const { store, runtime, config } = await context();
+    const deps = { store, runtime, config, log };
+
+    if (!sub || sub === 'list') {
+      for (const workflow of config.workflows) {
+        console.log(`- ${workflow.id}（${workflow.name}）${workflow.steps.length} 步: ${workflow.steps.map((s) => s.type).join(' → ')}`);
+      }
+      await store.close();
+      return;
+    }
+
+    if (sub === 'run') {
+      const defId = positional[2];
+      if (!defId || !findWorkflow(config, defId)) throw new Error(`没有这个流程: ${defId}`);
+      const result = await startRun(deps, defId, flags.input ?? '', 'cli', '');
+      console.log(`流程 #${result.runId} ${result.status}${result.approvalId ? `（审批 #${result.approvalId}）` : ''}`);
+      await store.close();
+      return;
+    }
+
+    if (sub === 'status') {
+      const runId = Number(positional[2]);
+      const run = await store.getRun(runId);
+      if (!run) throw new Error(`流程实例不存在: ${runId}`);
+      console.log(`#${run.id} ${run.def_id} ${run.status}${run.current_step ? ` @ ${run.current_step}` : ''}`);
+      for (const step of await store.listSteps(runId)) {
+        console.log(`  - ${step.step_id} [${step.type}] ${step.status}`);
+      }
+      await store.close();
+      return;
+    }
+
+    if (sub === 'resume') {
+      const runId = Number(positional[2]);
+      const result = await advanceRun(deps, runId);
+      console.log(`流程 #${runId} ${result.status}`);
+      await store.close();
+      return;
+    }
+
+    throw new Error('用法: nb flow list | run <id> --input "…" | status <runId> | resume <runId>');
+  }
+
   if (command === 'approvals') {
     const { store } = await context();
     const list = await store.listApprovals(flags.status);
@@ -181,11 +228,14 @@ async function main(): Promise<void> {
   if (command === 'approve' || command === 'deny') {
     const id = Number(positional[1]);
     if (!id) throw new Error(`用法: nb ${command} <审批单 id>`);
-    const { store } = await context();
+    const { store, runtime, config } = await context();
     const result = await decideApproval(
       { store, log },
       { approvalId: id, approve: command === 'approve', by: flags.by ?? 'cli' },
     );
+    if (result.ok) {
+      await onApprovalDecided({ store, runtime, config, log }, id, command === 'approve').catch(() => {});
+    }
     await store.close();
     if (!result.ok) {
       console.error(`处理失败：${result.reason}`);

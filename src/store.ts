@@ -66,6 +66,29 @@ create table if not exists approvals (
 );
 create index if not exists approvals_status on approvals(status, id);
 
+create table if not exists workflow_runs (
+  id integer primary key autoincrement,
+  def_id text not null,
+  status text not null default 'running',
+  current_step text,
+  context text not null default '{}',
+  created_at integer not null default (unixepoch()),
+  updated_at integer not null default (unixepoch())
+);
+
+create table if not exists workflow_steps (
+  id integer primary key autoincrement,
+  run_id integer not null,
+  step_id text not null,
+  type text not null,
+  status text not null default 'pending',
+  output text,
+  approval_id integer,
+  started_at integer,
+  ended_at integer
+);
+create index if not exists workflow_steps_run on workflow_steps(run_id, id);
+
 create table if not exists messages (
   id integer primary key autoincrement,
   from_agent text not null,
@@ -151,6 +174,15 @@ export interface Store {
   /** 重启后把 running 放回队列 */
   requeueInterrupted(): Promise<number>;
   audit(entry: { actorType: string; actorId: string; action: string; entity?: string; entityId?: string; detail?: unknown }): Promise<void>;
+  createRun(input: { defId: string; context: string }): Promise<{ id: number }>;
+  getRun(id: number): Promise<{ id: number; def_id: string; status: string; current_step: string | null; context: string } | null>;
+  updateRun(id: number, patch: { status?: string; current_step?: string | null; context?: string }): Promise<void>;
+  addStep(input: { runId: number; stepId: string; type: string; status: string; approvalId?: number | null }): Promise<void>;
+  updateStep(runId: number, stepId: string, patch: { status?: string; output?: string; approvalId?: number | null }): Promise<void>;
+  getStep(runId: number, stepId: string): Promise<{ step_id: string; status: string; output: string | null; approval_id: number | null } | null>;
+  listSteps(runId: number): Promise<Array<{ step_id: string; status: string; output: string | null; type: string }>>;
+  findStepByApproval(approvalId: number): Promise<{ run_id: number; step_id: string } | null>;
+  listExpiredApprovals(): Promise<ApprovalRow[]>;
   createApproval(input: {
     taskId: number | null;
     agentId: string;
@@ -233,6 +265,63 @@ export function openStore(file: string): Store {
         ],
       });
     },
+    async createRun(input) {
+      const res = await db.execute({
+        sql: 'insert into workflow_runs (def_id, context) values (?, ?) returning id',
+        args: [input.defId, input.context],
+      });
+      return { id: Number(res.rows[0]!.id) };
+    },
+    async getRun(id) {
+      const res = await db.execute({ sql: 'select * from workflow_runs where id = ?', args: [id] });
+      return (res.rows[0] as never) ?? null;
+    },
+    async updateRun(id, patch) {
+      const sets: string[] = [];
+      const args: Array<string | number | null> = [];
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) continue;
+        sets.push(`${key} = ?`);
+        args.push(value as string | number | null);
+      }
+      if (sets.length === 0) return;
+      sets.push('updated_at = unixepoch()');
+      args.push(id);
+      await db.execute({ sql: `update workflow_runs set ${sets.join(', ')} where id = ?`, args });
+    },
+    async addStep(input) {
+      await db.execute({
+        sql: 'insert into workflow_steps (run_id, step_id, type, status, approval_id, started_at) values (?, ?, ?, ?, ?, unixepoch())',
+        args: [input.runId, input.stepId, input.type, input.status, input.approvalId ?? null],
+      });
+    },
+    async updateStep(runId, stepId, patch) {
+      const sets: string[] = [];
+      const args: Array<string | number | null> = [];
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) continue;
+        sets.push(`${key} = ?`);
+        args.push(value as string | number | null);
+      }
+      if (sets.length === 0) return;
+      sets.push('ended_at = unixepoch()');
+      args.push(runId, stepId);
+      await db.execute({ sql: `update workflow_steps set ${sets.join(', ')} where run_id = ? and step_id = ?`, args });
+    },
+    async getStep(runId, stepId) {
+      const res = await db.execute({
+        sql: 'select step_id, status, output, approval_id from workflow_steps where run_id = ? and step_id = ? limit 1',
+        args: [runId, stepId],
+      });
+      return (res.rows[0] as never) ?? null;
+    },
+    async listSteps(runId) {
+      const res = await db.execute({
+        sql: 'select step_id, status, output, type from workflow_steps where run_id = ? order by id',
+        args: [runId],
+      });
+      return res.rows as never;
+    },
     async createApproval(input) {
       const res = await db.execute({
         sql: `insert into approvals (task_id, agent_id, capability, scope, subject, approvers, channel, channel_key, expires_at)
@@ -282,6 +371,19 @@ export function openStore(file: string): Store {
         args: [agentId, capability, scope],
       });
       return (res.rows[0] as unknown as GrantRow) ?? null;
+    },
+    async findStepByApproval(approvalId) {
+      const res = await db.execute({
+        sql: 'select run_id, step_id from workflow_steps where approval_id = ? limit 1',
+        args: [approvalId],
+      });
+      return (res.rows[0] as never) ?? null;
+    },
+    async listExpiredApprovals() {
+      const res = await db.execute(
+        "select * from approvals where status = 'pending' and expires_at is not null and expires_at < unixepoch()",
+      );
+      return res.rows as unknown as ApprovalRow[];
     },
     async createMessage(input) {
       await db.execute({

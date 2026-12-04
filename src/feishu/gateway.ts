@@ -19,6 +19,8 @@ export interface GatewayDeps {
   runtime: Runtime;
   store: Store;
   log: LogFn;
+  /** 审批结果回写流程（可选） */
+  onApprovalDecided?: (approvalId: number, approved: boolean) => Promise<void>;
 }
 
 interface IncomingMessage {
@@ -225,6 +227,8 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
         )
         .catch(() => {});
     }
+
+    await deps.onApprovalDecided?.(value.id, value.decision === 'approve').catch(() => {});
 
     if (approval?.status === 'approved' && approval.task_id) {
       const task = await deps.store.getTask(approval.task_id);

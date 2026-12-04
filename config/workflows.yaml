@@ -1,0 +1,21 @@
+# 固定流程：步骤顺序执行，遇到 human_approval 暂停等人
+# 模板变量：{{input}} 用户输入；{{<stepId>.output}} 前面步骤的产出
+
+workflows:
+  - id: release-with-approval
+    name: 分析 → 审批 → 执行
+    steps:
+      - id: plan
+        type: agent_task
+        agent: product-analyst
+        input: "{{input}}"
+      - id: gate
+        type: human_approval
+        subject: "批准后由开发助理执行上一步结论"
+        approvers: [xinlei]
+        timeout: 24h
+        on_timeout: deny
+      - id: build
+        type: agent_task
+        agent: dev-assistant
+        input: "按下面的分析结论执行，做完说明改了哪些文件：\n{{plan.output}}"

@@ -9,6 +9,7 @@ import { Registry } from './registry.js';
 import { openStore } from './store.js';
 import { Runtime } from './runtime.js';
 import { startFeishuGateway } from './feishu/gateway.js';
+import { onApprovalDecided } from './workflow.js';
 
 const log = (level: 'info' | 'warn' | 'error', msg: string, extra: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...extra }));
@@ -70,6 +71,8 @@ async function main(): Promise<void> {
   ];
   if (appIds.length === 0) throw new Error('bindings.yaml 里没有飞书应用');
 
+  const workflowDeps = { store, runtime, config, log };
+
   const gateways: Awaited<ReturnType<typeof startFeishuGateway>>[] = [];
   for (const appId of appIds) {
     const secret = env(secretEnvName(appId));
@@ -81,6 +84,7 @@ async function main(): Promise<void> {
         runtime,
         store,
         log,
+        onApprovalDecided: (approvalId, approved) => onApprovalDecided(workflowDeps, approvalId, approved),
       }),
     );
   }
@@ -94,10 +98,20 @@ async function main(): Promise<void> {
     return gateway ? gateway.onApprovalNeeded(approval) : null;
   });
 
-  log('info', 'nightboat 启动', { apps: appIds.length, agents: config.agents.length });
+  // 审批超时：到期自动拒绝，并让流程终止
+  const sweeper = setInterval(async () => {
+    for (const approval of await store.listExpiredApprovals().catch(() => [])) {
+      await store.decideApproval(approval.id, 'denied', 'system:timeout').catch(() => {});
+      await onApprovalDecided(workflowDeps, approval.id, false).catch(() => {});
+      log('warn', '审批超时自动拒绝', { approvalId: approval.id });
+    }
+  }, 60_000);
+
+  log('info', 'nightboat 启动', { apps: appIds.length, agents: config.agents.length, workflows: config.workflows.length });
 
   const shutdown = async () => {
     log('info', '正在退出');
+    clearInterval(sweeper);
     for (const gateway of gateways) gateway.stop();
     await store.close();
     process.exit(0);
