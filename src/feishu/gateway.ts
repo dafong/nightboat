@@ -9,6 +9,8 @@ import type { Store, TaskRow } from '../store.js';
 import { approvalCard, taskCard, type CardTaskView } from './cards.js';
 import { decideApproval } from '../approval.js';
 import { publishTask, requestDeployApproval } from '../publish.js';
+import { commandsForAgent, expandPrompt, matchCommand, renderHelp } from '../commands.js';
+import type { CommandMatch } from '../commands.js';
 import { spawn } from 'node:child_process';
 import { rm } from 'node:fs/promises';
 import { createAnswerDoc } from './doc.js';
@@ -211,6 +213,20 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
 
     input.text = text;
 
+    // 指令拦截：命中即执行，不进入任务队列
+    const agent = deps.registry.agent(binding.agentId);
+    const commands = agent ? commandsForAgent(deps.registry.config, agent) : [];
+    const match = agent ? matchCommand(text, commands) : null;
+    if (match && match.command.kind === 'prompt') {
+      input.text = expandPrompt(match.command, match.args);
+      deps.log('info', '指令展开为任务', { agent: binding.agentId, command: match.command.id });
+    } else if (match) {
+      deps.log('info', '收到指令', { agent: binding.agentId, command: match.command.id, args: match.args });
+      const reply = await handleBuiltin(match, input, binding.agentId, commands).catch((err) => `指令执行失败：${String(err).slice(0, 200)}`);
+      await client.sendText(chatId, reply).catch(() => {});
+      return;
+    }
+
     deps.log('info', '收到需求', { agent: binding.agentId, chatId, text: text.slice(0, 60) });
     void runTask(input, binding.agentId).catch((err) => {
       deps.log('error', '任务执行异常', { error: String(err) });
@@ -232,6 +248,73 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       error: task.error ?? undefined,
     };
     await client.patchCard(cardId, taskCard(view)).catch(() => {});
+  };
+
+  /** 后台发布：先回执，完成后刷新卡片并回消息 */
+  const publishInBackground = (task: TaskRow): void => {
+    void (async () => {
+      try {
+        const result = await publishTask(
+          { store: deps.store, registry: deps.registry, runtime: deps.runtime, log: deps.log },
+          task,
+        );
+        await refreshTaskCard((await deps.store.getTask(task.id)) ?? task);
+        const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
+        if (chatId) await client.sendText(chatId, `【发布】${result.message}`).catch(() => {});
+      } catch (err) {
+        deps.log('error', '后台发布失败', { taskId: task.id, error: String(err) });
+      }
+    })();
+  };
+
+  /** 内置指令：help / publish / approve / reject */
+  const handleBuiltin = async (
+    match: CommandMatch,
+    input: { chatId: string; senderOpenId: string | null },
+    agentId: string,
+    commands: ReturnType<typeof commandsForAgent>,
+  ): Promise<string> => {
+    const cmd = match.command;
+    const agent = deps.registry.agent(agentId);
+    if (!agent) return 'Agent 不存在';
+    const channelKey = `${deps.appId}:${input.chatId}`;
+
+    if (cmd.handler === 'help') return renderHelp(agent.name, commands);
+
+    if (cmd.handler === 'publish') {
+      const task = match.args
+        ? await deps.store.getTask(Number(match.args))
+        : await deps.store.latestAwaitingTask(agentId, channelKey);
+      if (!task) return '没有待确认的改动。';
+      if (task.status !== 'awaiting_approval') return `任务 #${task.id} 当前是「${task.status}」，不需要发布。`;
+      const approval = await requestDeployApproval(
+        { store: deps.store, registry: deps.registry, log: deps.log, onApprovalNeeded },
+        task,
+        agent,
+      );
+      if (approval) return `任务 #${task.id} 发布需要审批，已发起 #${approval.id}。`;
+      publishInBackground(task);
+      return `已开始发布任务 #${task.id}，完成后回消息。`;
+    }
+
+    if (cmd.handler === 'approve' || cmd.handler === 'reject') {
+      const approvalId = Number(match.args);
+      if (!approvalId) return '请带编号，例如：批准 #3';
+      const approve = cmd.handler === 'approve';
+      const result = await decideApproval(
+        { store: deps.store, log: deps.log },
+        { approvalId, approve, by: input.senderOpenId ?? 'unknown' },
+      );
+      if (!result.ok) return `处理失败：${result.reason ?? '未知原因'}`;
+      const approval = result.approval;
+      if (approve && approval?.capability === 'deploy' && approval.task_id) {
+        const task = await deps.store.getTask(approval.task_id);
+        if (task) publishInBackground(task);
+      }
+      return `#${approvalId} 已${approve ? '批准' : '拒绝'}。`;
+    }
+
+    return `指令「${cmd.id}」还没有实现。`;
   };
 
   /** 审批卡片点击 */

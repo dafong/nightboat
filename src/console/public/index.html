@@ -297,6 +297,7 @@ const PAGES = [
   ['models', '模型'],
   ['executions', '执行模式'],
   ['channels', '渠道'],
+  ['commands', '指令'],
   ['tasks', '任务'],
   ['approvals', '审批'],
   ['memory', '记忆'],
@@ -309,6 +310,7 @@ const SUBS = {
   models: '接入点与可用模型，执行模式从这里选',
   executions: 'harness、模型、沙箱与审批规则',
   channels: '机器人 × 群，一个渠道只能归一个 Agent',
+  commands: '一个触发词对应一件具体的事：公共的或 Agent 专属的',
   tasks: '每一次执行与产出',
   approvals: '权限与发布兜口',
   memory: '跨任务保留的结论与脚本',
@@ -321,6 +323,7 @@ const ICONS = {
   models: 'M3 6h14M3 10h14M3 14h9',
   executions: 'M4 5h12M4 10h8M4 15h12M15 8l3 2-3 2',
   channels: 'M7 12H5a3 3 0 010-6h4M13 6h2a3 3 0 010 6h-4M7 9h6',
+  commands: 'M4 4h12v3H4zM4 10h12M4 16h8M14 14l3 3-4 1',
   tasks: 'M3 4h14M3 9h10M3 14h14M3 19h8',
   approvals: 'M10 2l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V5z',
   memory: 'M4 4h9l3 3v9H4zM13 4v3h3',
@@ -366,7 +369,7 @@ function renderNav() {
   const pending = state.approvals.filter((a) => a.status === 'pending').length;
   const items = [
     ['agents', 'Agents'], ['capabilities', '能力'], ['identities', '身份'], ['models', '模型'],
-    ['executions', '执行模式'], ['channels', '渠道'], ['tasks', '任务'], ['approvals', '审批'],
+    ['executions', '执行模式'], ['channels', '渠道'], ['commands', '指令'], ['tasks', '任务'], ['approvals', '审批'],
     ['memory', '记忆'], ['flows', '流程'],
   ];
   $('nav').innerHTML = items.map(([id, label]) => {
@@ -399,7 +402,7 @@ function render() {
   renderNav();
   if (!loaded) return;
   ({ agents: viewAgents, capabilities: viewCapabilities, identities: viewIdentities, models: viewModels, executions: viewExecutions,
-     channels: viewChannels, tasks: viewTasks, approvals: viewApprovals, memory: viewMemory, flows: viewFlows }[page] || viewAgents)();
+     channels: viewChannels, commands: viewCommands, tasks: viewTasks, approvals: viewApprovals, memory: viewMemory, flows: viewFlows }[page] || viewAgents)();
 }
 
 /* ================= Agents ================= */
@@ -606,6 +609,107 @@ function viewCapabilities() {
     </tr>`).join('')}
   </tbody></table></div>
   <div class="muted" style="margin-top:12px">能力由平台内置，身份从目录里勾选并填写参数。</div>`;
+}
+
+/* ================= 指令 ================= */
+function viewCommands() {
+  setSub(`${state.commands.length} 条指令`);
+  $('main').innerHTML = `
+    <div class="row" style="margin-bottom:14px">
+      <button class="btn primary" onclick="openCommand()">新建指令</button>
+      <div class="grow"></div>
+      <span class="muted">命中即执行，不进入任务队列</span>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>指令</th><th>类型</th><th class="hide-sm">触发词</th><th>范围</th><th class="hide-sm">需要能力</th><th class="right">操作</th></tr></thead>
+      <tbody>
+      ${state.commands.map((c) => `
+        <tr class="click" onclick="openCommand('${esc(c.id)}')">
+          <td><div class="cell-main">${esc(c.name || c.id)}</div><div class="cell-sub mono">${esc(c.id)}</div></td>
+          <td class="mono">${c.kind === 'prompt' ? '模板' : '动作'}</td>
+          <td class="mono hide-sm">${c.triggers.map((t) => esc(t)).join(' · ')}</td>
+          <td>${c.scope === 'shared' ? '公共' : `专属 · ${esc(c.agent || '')}`}</td>
+          <td class="mono hide-sm">${c.requires ? esc(c.requires) : '—'}</td>
+          <td class="right" style="white-space:nowrap">
+            <button class="btn sm" onclick="event.stopPropagation();openCommand('${esc(c.id)}')">编辑</button>
+            <button class="btn sm danger" onclick="event.stopPropagation();removeCommand('${esc(c.id)}')">删除</button>
+          </td>
+        </tr>`).join('') || '<tr><td colspan="6"><div class="empty">还没有指令</div></td></tr>'}
+      </tbody></table></div>`;
+}
+
+function openCommand(id) {
+  const c = id ? state.commands.find((x) => x.id === id) : null;
+  $('drawer-title').textContent = c ? `编辑指令 ${c.id}` : '新建指令';
+  $('drawer-body').innerHTML = `
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>id</span><input id="c-id" class="mono" value="${esc(c ? c.id : '')}" ${c ? 'disabled' : ''} placeholder="deploy" /></label>
+      <label class="field grow"><span>名称</span><input id="c-name" value="${esc(c?.name || '')}" placeholder="发布" /></label>
+    </div>
+    <label class="field"><span>说明（出现在帮助里）</span><input id="c-desc" value="${esc(c?.description || '')}" placeholder="发布最近一个待确认的改动" /></label>
+    <label class="field"><span>触发词（逗号分隔）</span><input id="c-triggers" class="mono" value="${esc((c?.triggers || []).join(', '))}" placeholder="部署, deploy" /></label>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>类型</span><select id="c-kind" onchange="commandKindChanged()">
+        <option value="builtin" ${c?.kind !== 'prompt' ? 'selected' : ''}>动作（平台直接执行）</option>
+        <option value="prompt" ${c?.kind === 'prompt' ? 'selected' : ''}>模板（展开成任务）</option>
+      </select></label>
+      <label class="field grow" id="c-handler-wrap"><span>handler</span><select id="c-handler">
+        ${(state.builtinHandlers || []).map((h) => `<option value="${esc(h)}" ${c?.handler === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+      </select></label>
+      <label class="field grow"><span>范围</span><select id="c-scope" onchange="commandScopeChanged()">
+        <option value="shared" ${c?.scope !== 'agent' ? 'selected' : ''}>公共</option>
+        <option value="agent" ${c?.scope === 'agent' ? 'selected' : ''}>Agent 专属</option>
+      </select></label>
+      <label class="field grow" id="c-agent-wrap" style="${c?.scope === 'agent' ? '' : 'display:none'}"><span>Agent</span><select id="c-agent">
+        ${state.agents.map((a) => `<option value="${esc(a.id)}" ${c?.agent === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+      </select></label>
+    </div>
+    <div class="row" style="gap:10px">
+      <label class="field grow"><span>需要能力（没有则不出现）</span><select id="c-requires">
+        <option value="">—</option>
+        ${(state.capabilities || []).map((cap) => `<option value="${esc(cap.id)}" ${c?.requires === cap.id ? 'selected' : ''}>${esc(cap.id)}</option>`).join('')}
+      </select></label>
+      <label class="field grow"><span>需要签批</span><input id="c-approval" class="mono" value="${esc(c?.approval || '')}" placeholder="deploy" /></label>
+    </div>
+    <label class="field" id="c-prompt-wrap" style="${c?.kind === 'prompt' ? '' : 'display:none'}"><span>任务模板（{args} 会替换成参数）</span>
+      <textarea id="c-prompt" rows="4">${esc(c?.prompt || '')}</textarea></label>`;
+  $('drawer-foot').innerHTML = `<button class="btn primary" onclick="saveCommand('${esc(id || '')}')">保存</button>
+    <div class="grow"></div><button class="btn ghost" onclick="closeDrawer()">取消</button>`;
+  openDrawer();
+}
+
+function commandKindChanged() {
+  const builtin = $('c-kind').value === 'builtin';
+  $('c-handler-wrap').style.display = builtin ? '' : 'none';
+  $('c-prompt-wrap').style.display = builtin ? 'none' : '';
+}
+function commandScopeChanged() {
+  $('c-agent-wrap').style.display = $('c-scope').value === 'agent' ? '' : 'none';
+}
+
+async function saveCommand(origId) {
+  const body = {
+    id: origId || $('c-id').value.trim(),
+    name: $('c-name').value.trim(),
+    description: $('c-desc').value.trim(),
+    kind: $('c-kind').value,
+    handler: $('c-handler').value,
+    triggers: $('c-triggers').value,
+    scope: $('c-scope').value,
+    agent: $('c-agent').value,
+    requires: $('c-requires').value,
+    approval: $('c-approval').value.trim(),
+    prompt: $('c-prompt').value,
+  };
+  if (!body.id) return toast('id 必填');
+  try { await api('/api/commands', { method: 'POST', body: JSON.stringify(body) }); toast('已保存'); closeDrawer(); await refresh(); }
+  catch (e) { toast('保存失败：' + e.message); }
+}
+
+async function removeCommand(id) {
+  if (!confirm(`删除指令 ${id}？`)) return;
+  try { await api('/api/commands/' + encodeURIComponent(id), { method: 'DELETE' }); toast('已删除'); await refresh(); }
+  catch (e) { toast('删除失败：' + e.message); }
 }
 
 /* ================= 身份 ================= */

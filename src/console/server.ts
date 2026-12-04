@@ -149,6 +149,8 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
           bindings: config.bindings,
           workflows: config.workflows,
           capabilities: Object.entries(CAPABILITY_SPECS).map(([id, spec]) => ({ id, ...spec, usedBy: usage(id) })),
+          commands: registry.config.commands,
+          builtinHandlers: ['help', 'publish', 'approve', 'reject'],
           tasks: await store.listTasks(30),
           approvals: await store.listApprovals(),
           notes: await store.findNotes({ limit: 50 }),
@@ -427,6 +429,49 @@ export function startConsole(deps: ConsoleDeps, port: number, host = '0.0.0.0') 
         }
         persist();
         json(res, 200, { ok: true, agent: registry.config.agents.find((a) => a.id === parts[2]) });
+        return;
+      }
+
+      // ---- 指令 ----
+      if (req.method === 'POST' && path === '/api/commands') {
+        const body = await readBody(req);
+        const triggers = Array.isArray(body.triggers)
+          ? body.triggers.map((t: unknown) => String(t).trim()).filter(Boolean)
+          : String(body.triggers ?? '').split(/[,，]/).map((t) => t.trim()).filter(Boolean);
+        if (!body.id || triggers.length === 0) {
+          json(res, 400, { error: 'id 与触发词必填' });
+          return;
+        }
+        const command = {
+          id: String(body.id),
+          name: String(body.name ?? ''),
+          description: String(body.description ?? ''),
+          kind: body.kind === 'prompt' ? 'prompt' : 'builtin',
+          handler: body.handler ? String(body.handler) : null,
+          triggers,
+          scope: body.scope === 'agent' ? 'agent' : 'shared',
+          agent: body.scope === 'agent' ? String(body.agent ?? '') : null,
+          requires: body.requires ? String(body.requires) : null,
+          approval: body.approval ? String(body.approval) : null,
+          prompt: body.prompt ? String(body.prompt) : null,
+        };
+        const index = registry.config.commands.findIndex((c) => c.id === command.id);
+        if (index >= 0) registry.config.commands[index] = command as never;
+        else registry.config.commands.push(command as never);
+        persist();
+        json(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'DELETE' && parts[1] === 'commands' && parts[2]) {
+        const index = registry.config.commands.findIndex((c) => c.id === parts[2]);
+        if (index < 0) {
+          json(res, 404, { error: 'command not found' });
+          return;
+        }
+        registry.config.commands.splice(index, 1);
+        persist();
+        json(res, 200, { ok: true });
         return;
       }
 

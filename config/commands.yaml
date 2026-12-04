@@ -1,0 +1,37 @@
+# 指令：一个触发词对应一件具体的事。
+# builtin = 平台动作（handler 在代码里）；prompt = 展开成任务模板。
+# scope: shared 所有 Agent 可用；agent 仅指定 Agent 可用，同名触发词由专属覆盖公共。
+commands:
+  - id: help
+    name: 帮助
+    description: 显示当前 Agent 可用的指令
+    kind: builtin
+    handler: help
+    triggers: [help, 帮助, "?"]
+    scope: shared
+
+  - id: deploy
+    name: 发布
+    description: 发布最近一个待确认的改动（可带编号：部署 #12）
+    kind: builtin
+    handler: publish
+    triggers: [部署, deploy]
+    scope: shared
+    requires: deploy
+    approval: deploy
+
+  - id: approve
+    name: 批准
+    description: 批准某个审批（批准 #3）
+    kind: builtin
+    handler: approve
+    triggers: [批准, approve]
+    scope: shared
+
+  - id: reject
+    name: 驳回
+    description: 驳回某个审批（驳回 #3）
+    kind: builtin
+    handler: reject
+    triggers: [驳回, 拒绝, reject]
+    scope: shared

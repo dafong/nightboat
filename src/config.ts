@@ -103,6 +103,31 @@ const answerSchema = z.object({
 });
 export type AnswerProfile = z.infer<typeof answerSchema>;
 
+/**
+ * 指令：一个触发词对应一件具体的事。
+ * builtin = 平台动作（handler 在代码里）；prompt = 展开成任务模板。
+ */
+const commandSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default(''),
+  description: z.string().default(''),
+  kind: z.enum(['builtin', 'prompt']).default('builtin'),
+  /** builtin 时对应代码里的 handler 名 */
+  handler: z.string().nullish(),
+  /** 触发词；匹配时整条消息等于它，或它后面跟参数 */
+  triggers: z.array(z.string().min(1)).min(1),
+  /** shared 所有 Agent 可用；agent 仅指定 Agent 可用（同名覆盖 shared） */
+  scope: z.enum(['shared', 'agent']).default('shared'),
+  agent: z.string().nullish(),
+  /** 需要的能力，没有就不出现在帮助里 */
+  requires: z.string().nullish(),
+  /** 触发后是否需要签批 */
+  approval: z.string().nullish(),
+  /** prompt 类指令的模板，{args} 会被替换 */
+  prompt: z.string().nullish(),
+});
+export type CommandDef = z.infer<typeof commandSchema>;
+
 const identitySchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -216,6 +241,7 @@ export interface PlatformConfig {
   providers: ProviderDef[];
   bindings: BindingDef[];
   workflows: WorkflowDef[];
+  commands: CommandDef[];
 }
 
 function readYaml(path: string): unknown {
@@ -245,6 +271,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   const identitiesRaw = readOptional('identities.yaml', { identities: [] }) as { identities?: unknown };
   const executionsRaw = readOptional('executions.yaml', { executions: [] }) as { executions?: unknown };
   const workflowsRaw = readOptional('workflows.yaml', { workflows: [] }) as { workflows?: unknown };
+  const commandsRaw = readOptional('commands.yaml', { commands: [] }) as { commands?: unknown };
   const providersRaw = readOptional('providers.yaml', { providers: [] }) as { providers?: unknown };
 
   const models = z.array(modelSchema).safeParse(modelsRaw.models);
@@ -261,6 +288,8 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
   if (!workflows.success) fail('workflows.yaml', workflows.error);
   const providers = z.array(providerSchema).safeParse(providersRaw.providers ?? []);
   if (!providers.success) fail('providers.yaml', providers.error);
+  const commands = z.array(commandSchema).safeParse(commandsRaw.commands ?? []);
+  if (!commands.success) fail('commands.yaml', commands.error);
 
   const providerIds = new Set(providers.data.map((p) => p.id));
   for (const model of models.data) {
@@ -314,6 +343,18 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
 
   const agentIds = new Set(expanded.map((a) => a.id));
 
+  for (const command of commands.data) {
+    if (command.kind === 'builtin' && !command.handler) {
+      throw new Error(`commands.yaml: ${command.id} 是 builtin，必须指定 handler`);
+    }
+    if (command.kind === 'prompt' && !command.prompt) {
+      throw new Error(`commands.yaml: ${command.id} 是 prompt，必须指定 prompt 模板`);
+    }
+    if (command.scope === 'agent' && (!command.agent || !agentIds.has(command.agent))) {
+      throw new Error(`commands.yaml: ${command.id} 是专属指令，agent 必须指向已存在的 Agent`);
+    }
+  }
+
   // 渠道排他：同一个「应用 × 群」只能绑一个 Agent
   const seen = new Map<string, string>();
   for (const binding of bindings.data) {
@@ -346,6 +387,7 @@ export function loadConfig(dir = process.env.NIGHTBOAT_CONFIG ?? 'config'): Plat
     providers: providers.data,
     bindings: bindings.data,
     workflows: workflows.data,
+    commands: commands.data,
   };
 }
 
@@ -364,4 +406,5 @@ export function saveConfig(config: PlatformConfig): void {
   write('agents.yaml', { agents: refs });
   write('bindings.yaml', { bindings: config.bindings });
   if (config.workflows.length > 0) write('workflows.yaml', { workflows: config.workflows });
+  if (config.commands.length > 0) write('commands.yaml', { commands: config.commands });
 }

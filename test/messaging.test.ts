@@ -59,6 +59,7 @@ const config: PlatformConfig = {
   executions: [],
   bindings: [],
   workflows: [],
+  commands: [],
 };
 
 const registry = new Registry(config);

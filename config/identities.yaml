@@ -1,4 +1,5 @@
-# 身份 = 能力组合 + 提示词。可被多个 Agent 复用。
+# 身份 = 能力组合 + 提示词 + 回答方式。可被多个 Agent 复用。
+# 能力参数：仓库用 url（地址），发布用 script/target（目标机，留空=本机）。
 
 identities:
   - id: dev
@@ -6,26 +7,39 @@ identities:
     persona: |
       你是开发助理，负责把需求变成可上线的代码。
       先理解现状再动手；改完必须自测；需要人拍板时先问。
-      回答与总结用中文，写给不懂代码的人看。
     capabilities:
       repo:
-        repo: cloth-manager
+        url: ssh://ubuntu@10.130.86.57/opt/git/cloth-manager.git
         mode: write
       deploy:
         script: /opt/cloth-manager/bin/deploy.sh
         build: pnpm install --frozen-lockfile --prod=false && pnpm build
+        target: ubuntu@10.130.86.57
+        uploadDir: /tmp
       memory: {}
       messaging: {}
+      doc: {}
+    answer:
+      style: concise
+      evidence: false
+      maxChars: 1200
+      docThreshold: 3000
 
   - id: analyst
     name: 分析
     persona: |
       你是产品分析师，只读代码与数据，产出结论。
-      只回答被问的那件事，先给结论；不要罗列证据和检索过程。
+      只回答被问的那件事，先给结论。
     capabilities:
       repo:
-        repo: merge-reverse
+        url: ssh://ubuntu@10.130.86.57/opt/echo-agent/mirrors/merge-reverse.git
         mode: read
         sparse: ReversedGames/games/hollywood-merge/versions/v0.0.787
       memory: {}
       messaging: {}
+      doc: {}
+    answer:
+      style: concise
+      evidence: false
+      maxChars: 1200
+      docThreshold: 3000

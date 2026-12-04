@@ -172,6 +172,8 @@ export interface Store {
   }): Promise<TaskRow>;
   updateTask(id: number, patch: Partial<Pick<TaskRow, 'status' | 'summary' | 'diff' | 'error' | 'session_id' | 'model_used' | 'interrupted' | 'workspace' | 'card_message_id'>>): Promise<void>;
   getTask(id: number): Promise<TaskRow | null>;
+  /** 某渠道里该 Agent 最近一个待确认的任务 */
+  latestAwaitingTask(agentId: string, channelKey: string): Promise<TaskRow | null>;
   findBySource(channel: string, channelKey: string, sourceKey: string): Promise<TaskRow | null>;
   /** 重启后把 running 放回队列 */
   requeueInterrupted(): Promise<number>;
@@ -248,6 +250,15 @@ export function openStore(file: string): Store {
       args.push(id);
       await db.execute({ sql: `update tasks set ${sets.join(', ')} where id = ?`, args });
     },
+    async latestAwaitingTask(agentId, channelKey) {
+      const result = await db.execute({
+        sql: "select * from tasks where agent_id = ? and channel_key = ? and status = 'awaiting_approval' order by id desc limit 1",
+        args: [agentId, channelKey],
+      });
+      const row = result.rows[0];
+      return (row as unknown as TaskRow) ?? null;
+    },
+
     async getTask(id) {
       const res = await db.execute({ sql: 'select * from tasks where id = ?', args: [id] });
       return (res.rows[0] as unknown as TaskRow) ?? null;
