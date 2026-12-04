@@ -59,7 +59,74 @@ capabilities:
   - messaging: {}
 ```
 
-### 3.3 Agent Registry 与能力路由
+### 3.3 Model Registry（模型层抽象）
+
+模型不写死在 Agent 上，而是先注册、再绑定列表、最后按任务选。
+
+```yaml
+# models.yaml —— 平台级模型注册表
+models:
+  - id: flash
+    route: gateway
+    model: deepseek/deepseek-v4-flash
+    tiers: [fast, cheap]
+    context: 262144
+    vision: false
+  - id: pro
+    route: gateway
+    model: deepseek/deepseek-v4-pro
+    tiers: [strong]
+    context: 262144
+  - id: claude
+    route: gateway
+    model: anthropic/claude-sonnet-5-5
+    tiers: [strong, vision]
+    context: 200000
+  - id: gemini
+    route: gateway
+    model: gemini/gemini-4-hydrogen
+    tiers: [long-context, vision]
+    context: 1000000
+```
+
+Agent 绑一个**模型列表 + 默认值**，并可以声明"什么任务用什么"：
+
+```yaml
+id: dev-assistant
+models:
+  default: flash
+  allow: [flash, pro, claude]
+  prefer:
+    - when: { kind: explore }   → flash     # 找文件、读代码
+    - when: { kind: edit }      → flash     # 改代码
+    - when: { kind: verify }    → pro       # 自检、跑测试失败后定位
+    - when: { kind: vision }    → claude    # 看图
+```
+
+选模型的三个来源，优先级从高到低：
+
+1. **任务显式指定**：用户说"用强模型"，或 workflow 步骤里写了 `model: pro`；
+2. **Agent 的 prefer 规则**：平台按任务类型打标（explore / edit / verify / vision / long-context）；
+3. **Agent 的 default**。
+
+执行侧怎么落地（已验证）：DSH 的 profile patch 里 `model` 读环境变量，平台每次 spawn 时设 `DSH_MODEL`：
+
+```yaml
+- id: agent-default-model
+  config:
+    provider: gateway
+    model: !!js process.env.DSH_MODEL ?? 'deepseek/deepseek-v4-flash'
+```
+
+```bash
+DSH_MODEL=anthropic/claude-sonnet-5-5 dsh headless ...
+```
+
+**中途换模型**：会话可续跑，所以平台可以在同一会话上换模型再续——Agent 输出 `[[USE_MODEL pro]]` 时，平台结束本轮、用新模型 `--session-id` 续上，上下文不丢。适合"便宜模型探索、强模型复核"的两段式。
+
+**成本记账**：每个 Task 记录 `model_used` 与 token 用量，按 Agent 汇总；超预算时降级到 `cheap` 档或直接拒绝（见 §9）。
+
+### 3.4 Agent Registry 与能力路由
 
 **这是 Agent 互相求助的基础。** Agent 不记对方的 id，而是按"我要什么能力"去查注册表。
 
@@ -80,7 +147,7 @@ handoff({ to?, capability?, scope?, task })  → Message
 
 Agent 的能力在注册时声明，也可以运行时申请（见 3.8），**路由只看"当前有效能力"**。
 
-### 3.4 Binding（渠道身份绑定）
+### 3.5 Binding（渠道身份绑定）
 
 ```
 binding = (channel, channel_key, agent_id, mode, options)
@@ -94,7 +161,7 @@ binding = (channel, channel_key, agent_id, mode, options)
 
 同一个 Agent 可以挂多个绑定（多个群、多个机器人）；同一个渠道身份也可以被多条 binding 覆盖时按优先级取第一条。
 
-### 3.5 Task（执行单元）
+### 3.6 Task（执行单元）
 
 ```
 queued → running → answered            （只回答，无改动）
@@ -105,7 +172,7 @@ queued → running → answered            （只回答，无改动）
 
 属性：`resumable`（重启按会话续跑）、`idempotent`（按来源消息去重）、`trace`（记录它调用过哪些 Agent）。
 
-### 3.6 Memory（记忆）：统一
+### 3.7 Memory（记忆）：统一
 
 **已定：记忆统一，不按 Agent 隔离存储。** 一个部署内共享一套记忆，用标签区分来源与可见性。
 
@@ -119,7 +186,7 @@ queued → running → answered            （只回答，无改动）
 
 好处是分析师写的索引，开发助理直接能用；代价是需要 `owner` 字段和审计，避免互相覆盖——同名 note 按 `owner` 分版本，最后写入者可见。
 
-### 3.7 Message（Agent 间通信）
+### 3.8 Message（Agent 间通信）
 
 | 模式 | 语义 | 用途 |
 |---|---|---|
@@ -130,7 +197,7 @@ queued → running → answered            （只回答，无改动）
 
 发起 `ask` 后当前轮结束（不阻塞），被问方处理完写 `reply`，发起方用会话续跑被重新唤起。消息带 `depth`，超过 3 层拒绝，防循环求助。
 
-### 3.8 Approval（审批）：结构里是抽象，渲染在渠道
+### 3.9 Approval（审批）：结构里是抽象，渲染在渠道
 
 **已定：审批是平台内的抽象，不绑定具体渠道。**
 
@@ -160,7 +227,7 @@ Agent 缺权限 / 流程需要人点头
 
 **关键点**：`ApprovalRequest` 只描述"谁、审什么、超时怎么办"，**不知道飞书长什么样**。换渠道（邮件、企业微信、网页）只是换适配器。
 
-### 3.9 Channel（渠道）：适配器 + 卡片模板
+### 3.10 Channel（渠道）：适配器 + 卡片模板
 
 一个渠道 = 收消息 + 发消息 + 一套卡片模板。
 
@@ -182,7 +249,7 @@ interface Channel {
 
 模板按渠道各写一套（`templates/feishu/approval.json`、`templates/feishu/task-status.json`），平台只传语义化 payload：`{title, subject, fields[], actions[], footer}`。
 
-### 3.10 Workflow（固定流程）
+### 3.11 Workflow（固定流程）
 
 最小状态机，不做通用 BPMN：
 
@@ -199,12 +266,18 @@ steps:
 ## 4. 数据模型（草案）
 
 ```sql
-agents(id, name, persona, model, policy_json)
+-- 模型注册表
+models(id, route, model, tiers_json, context_window, vision, cost_in, cost_out)
+-- Agent 的模型列表：default + allowlist + prefer 规则
+agent_models(agent_id, model_id, is_default, prefer_json, priority)
+
+agents(id, name, persona, policy_json)
 agent_capabilities(id, agent_id, cap_type, config_json, enabled)
 bindings(id, channel, channel_key, agent_id, mode, options_json, priority)
 
 tasks(id, agent_id, source_channel, source_key, input, status,
-      workspace, session_id, summary, artifact_json, error, interrupted, trace_json)
+      workspace, session_id, summary, artifact_json, error, interrupted, trace_json,
+      model_used, tokens_in, tokens_out, cost)
 
 -- 记忆：统一存储，按 owner/标签区分
 memory_blocks(id, agent_id, label, value)
@@ -244,7 +317,7 @@ audit_log(id, actor_type, actor_id, action, entity, entity_id, diff_json, at)
                                                 渠道渲染卡片
 ```
 
-单进程起步（Node + SQLite），执行器复用 DSH——`--session-id` 续跑、`--permission-mode` 控制沙箱、`--add-dir` 挂记忆目录，现网已验证。
+单进程起步（Node + SQLite），执行器复用 DSH——`--session-id` 续跑、`--permission-mode` 控制沙箱、`--add-dir` 挂记忆目录、`DSH_MODEL` 换模型，均已验证。
 
 ## 6. 从 cloth-manager 拆什么
 
@@ -272,16 +345,18 @@ audit_log(id, actor_type, actor_id, action, entity, entity_id, diff_json, at)
 
 | # | 决策 | 理由 |
 |---|---|---|
-| D1 | 不做多租户 | 一个部署 = 一个团队。Agent 之间靠能力与权限隔离；将来对外提供时再加 `tenant_id`，不改结构 |
+| D1 | 不做多租户，**单独部署** | 一个部署 = 一个团队/项目，数据与渠道天然隔离；将来对外提供时再加 `tenant_id`，不改结构 |
 | D2 | 记忆统一 | 一个部署内共享，按 `owner` + `tags` 区分；避免"每个 Agent 各记一份、互相看不见" |
 | D3 | 审批是抽象，渲染在渠道 | 平台只描述"审什么、谁审、超时如何"，飞书卡片由渠道模板实现 |
 | D4 | 先配置 + API，不做管理界面 | 等第二个 Agent 真正跑起来再做表单，否则容易做一堆没人用的界面 |
+| D5 | 单独部署 | 一个部署 = 一个团队；不引入 `tenant_id`，Agent 间靠能力与权限隔离 |
+| D6 | 模型是一层抽象，Agent 绑一个模型列表 | 同一 Agent 可按任务选不同模型，兼顾质量与成本 |
 
 ## 9. 未决
 
 1. **审批人如何解析**：固定配置、按群成员、还是接飞书原生审批？（倾向：配置 + 群成员兜底）
-2. **预算与限额**：每个 Agent 独立 token 预算？超限后降级还是拒绝？
-3. **模型选择**：每 Agent 独立配模型，还是全局一个 + 按能力覆盖？
+2. **预算与限额**：每个 Agent 独立 token 预算？（倾向：独立，超限降级到 `cheap` 档，再超则拒绝并通知人）
+3. **模型选择的打标**：任务类型（explore/edit/verify/vision）谁来打？平台按输入特征判断，还是让 Agent 自己声明？倾向后者为主、平台兜底。
 4. **记忆检索**：什么时候上向量检索？（触发条件：note 超过 500 条）
 
 ## 10. 风险
