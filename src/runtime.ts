@@ -109,8 +109,45 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
   return parts.join('\n\n---\n\n');
 }
 
+interface SlotWaiter {
+  resolve: () => void;
+}
+
+/** 按 Agent 的并发上限排队：占满后任务停在 queued，空出槽位再开始 */
+export class ConcurrencyGate {
+  private running = new Map<string, number>();
+  private waiting = new Map<string, SlotWaiter[]>();
+
+  async acquire(agentId: string, limit: number): Promise<void> {
+    const running = this.running.get(agentId) ?? 0;
+    if (running < limit) {
+      this.running.set(agentId, running + 1);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const queue = this.waiting.get(agentId) ?? [];
+      queue.push({ resolve });
+      this.waiting.set(agentId, queue);
+    });
+  }
+
+  release(agentId: string): void {
+    const queue = this.waiting.get(agentId) ?? [];
+    const next = queue.shift();
+    if (queue.length > 0) this.waiting.set(agentId, queue);
+    else this.waiting.delete(agentId);
+    if (next) next.resolve();
+    else this.running.set(agentId, Math.max(0, (this.running.get(agentId) ?? 1) - 1));
+  }
+
+  active(agentId: string): number {
+    return this.running.get(agentId) ?? 0;
+  }
+}
+
 export class Runtime {
   private approvalHandler?: (approval: ApprovalRow) => Promise<string | null>;
+  private gate = new ConcurrencyGate();
 
   constructor(private readonly deps: RuntimeDeps) {}
 
@@ -247,6 +284,10 @@ export class Runtime {
       return { task, status: 'awaiting_approval', text: '', modelUsed: model.id, approvalId: approval.id };
     }
 
+    // 并发闸门：占满 agent.policy.concurrency 后任务停在 queued
+    await this.gate.acquire(agent.id, agent.policy.concurrency);
+
+    try {
     const cwd = request.cwdOverride ?? (await this.prepareWorkspace(agent, task.id));
     await this.deps.store.updateTask(task.id, { status: 'running', workspace: cwd });
 
@@ -331,5 +372,8 @@ export class Runtime {
     });
 
     return { task, status, text: result.text, modelUsed: model.id, exitCode: result.exitCode };
+    } finally {
+      this.gate.release(agent.id);
+    }
   }
 }

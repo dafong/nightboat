@@ -87,8 +87,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
 
   /** 任务 id → 卡片消息 id，用于原地更新 */
   const cardByTask = new Map<number, string>();
-  /** 串行执行，避免并发抢模型额度 */
-  let chain: Promise<void> = Promise.resolve();
+  /** 并发由 runtime 按 agent.policy.concurrency 控制，这里不再串行 */
 
   /** 审批：渲染卡片发到群里，返回卡片消息 id */
   const onApprovalNeeded = async (approval: {
@@ -206,7 +205,7 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
     input.text = text;
 
     deps.log('info', '收到需求', { agent: binding.agentId, chatId, text: text.slice(0, 60) });
-    chain = chain.then(() => runTask(input, binding.agentId)).catch((err) => {
+    void runTask(input, binding.agentId).catch((err) => {
       deps.log('error', '任务执行异常', { error: String(err) });
     });
   };
@@ -260,8 +259,8 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
       const task = await deps.store.getTask(approval.task_id);
       if (task) {
         const chatId = (task.channel_key ?? '').split(':').pop() ?? '';
-        chain = chain
-          .then(async () => {
+        void (async () => {
+          try {
             const outcome = await deps.runtime.run({
               agentId: task.agent_id,
               prompt: task.input,
@@ -269,8 +268,10 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
               channelKey: task.channel_key ?? '',
             });
             if (chatId) await client.sendText(chatId, `【${task.agent_id}】${outcome.text.slice(0, 1500)}`);
-          })
-          .catch((err) => deps.log('error', '审批后执行失败', { error: String(err) }));
+          } catch (err) {
+            deps.log('error', '审批后执行失败', { error: String(err) });
+          }
+        })();
       }
     }
 

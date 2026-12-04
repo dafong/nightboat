@@ -130,7 +130,7 @@ const executionSchema = z.object({
       .array(z.object({ when: z.object({ kind: taskKindSchema }), use: z.string() }))
       .default([]),
   }),
-  concurrency: z.number().int().min(1).default(1),
+  concurrency: z.number().int().min(1).default(5),
   taskTimeoutMin: z.number().int().min(1).default(20),
   permissionMode: z.enum(['read-only', 'workspace-write']).default('workspace-write'),
   requireApproval: z.array(z.string()).default([]),

@@ -926,7 +926,7 @@ function viewExecutions() {
 }
 function openExecution(id) {
   const e = id ? state.executions.find((x) => x.id === id) : null;
-  const def = e || { id: '', name: '', harness: { type: 'dsh', bin: '', home: '' }, models: { default: 'flash', allow: ['flash'], prefer: [] }, concurrency: 1, taskTimeoutMin: 20, permissionMode: 'workspace-write', requireApproval: [] };
+  const def = e || { id: '', name: '', harness: { type: 'dsh', bin: '', home: '' }, models: { default: 'flash', allow: ['flash'], prefer: [] }, concurrency: 5, taskTimeoutMin: 20, permissionMode: 'workspace-write', requireApproval: [] };
   $('drawer-title').textContent = e ? e.name : '新建执行模式';
   $('drawer-body').innerHTML = `
     <div class="row" style="gap:10px">
