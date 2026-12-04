@@ -251,6 +251,8 @@ export async function startFeishuGateway(deps: GatewayDeps): Promise<GatewayHand
 
       // 已结束的任务不再接受发布/丢弃，避免重复执行
       if ((value.action === 'publish' || value.action === 'discard') && task.status !== 'awaiting_approval') {
+        // 顺手把卡片刷成真实状态，避免卡片停在「待确认」而任务早已结束
+        await refreshTaskCard(task);
         return { toast: { type: 'warning', content: `任务已是「${task.status}」，无需再次操作` } };
       }
 
