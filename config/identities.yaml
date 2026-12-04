@@ -22,6 +22,7 @@ identities:
     answer:
       style: concise
       evidence: false
+      showVerification: false
       maxChars: 1200
       docThreshold: 3000
 
@@ -41,5 +42,6 @@ identities:
     answer:
       style: concise
       evidence: false
+      showVerification: false
       maxChars: 1200
       docThreshold: 3000

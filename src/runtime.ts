@@ -91,6 +91,7 @@ function buildPrompt(agent: AgentDef, prompt: string, notesDir: string | null, c
       ? [
           '【回答方式】只回答被问的那件事，先给结论。',
           agent.answer.evidence ? '' : '不要罗列证据、检索过程、文件行号，也不要在正文里写"我查了哪些文件"。',
+          agent.answer.showVerification ? '' : '不要汇报自测、构建、测试是否通过——全通过是应该的，没人关心；只有失败时才说明失败原因。',
           `正文控制在 ${agent.answer.docThreshold} 字以内；确实需要更多篇幅时，把细节整理成结构化文档（如被要求），正文只留结论和要点。`,
         ]
       : ['【回答方式】可以把过程和依据写清楚，但结论放最前面。'];

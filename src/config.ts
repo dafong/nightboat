@@ -118,6 +118,8 @@ const answerSchema = z.object({
   style: z.enum(['concise', 'detailed']).default('concise'),
   /** 是否展示证据、检索过程、文件行号 */
   evidence: z.boolean().default(false),
+  /** 是否汇报自测/构建结果（默认不汇报；失败仍必须说明） */
+  showVerification: z.boolean().default(false),
   /** 聊天窗口里最多显示多少字 */
   maxChars: z.number().int().positive().default(1200),
   /** 超过多少字转成飞书文档（需要 doc 能力） */
